@@ -20,7 +20,16 @@ print("built some stairs")
 2. Put it in your world's `datapacks` folder. Leave it zipped.
 3. Open the world with cheats on (or `/reload`), and run `/function lua:editor`.
 
-Paste in one of the [examples](examples): [`helix.lua`](examples/helix.lua) builds a rainbow double helix in a few seconds, and [`mandelbrot.lua`](examples/mandelbrot.lua) draws the Mandelbrot set out of concrete in about a minute.
+Paste in one of the [examples](examples):
+
+| Example | |
+|---|---|
+| [`helix.lua`](examples/helix.lua) | builds a rainbow double helix in a few seconds |
+| [`mandelbrot.lua`](examples/mandelbrot.lua) | draws the Mandelbrot set out of concrete in about a minute |
+| [`lightning.lua`](examples/lightning.lua) | an ability: sneak to strike lightning where you look |
+| [`double_jump.lua`](examples/double_jump.lua) | an ability: press jump again in the air (in survival) |
+
+The abilities keep running until you press Stop.
 
 | Command | |
 |---|---|
@@ -38,7 +47,7 @@ The editor keeps its text in the world. Run, Stop, "Save and close" and Escape a
 
 Without the text box: `/data modify storage lua:globals input set value "print(1 + 1)"`.
 
-`mc.command("summon zombie")` runs a command as the player who opened the editor, where they stand. It returns whether it worked, and the command's result.
+`mc.command("summon zombie")` runs a command as the player who opened the editor, where they stand. It returns whether it worked, and the command's result. `mc.wait(20)` sleeps for 20 ticks (one second), so a program can keep running without slowing the game down.
 
 ## What works
 
@@ -48,7 +57,7 @@ Local and global variables, all operators except the bitwise ones, `if`, `while`
 * `math`: `floor ceil abs max min sqrt sin cos random tointeger pi maxinteger mininteger`
 * `string` (also as methods): `len sub upper lower rep reverse byte char format find`
 * `table`: `insert remove concat unpack`
-* `mc`: `command`
+* `mc`: `command wait`
 
 ## What is different from real Lua
 

@@ -321,3 +321,16 @@ fn lua_tables() {
     check_line(16, "8");
     check_line(17, "9");
 }
+
+#[test]
+fn lua_wait() {
+    src = "--> 1\n--> 5\n--> 0\n--> true\nlocal function now() return select(2, mc.command(\"time query gametime\")) end\nlocal start = now()\nmc.wait()\nprint(now() - start)\nstart = now()\nmc.wait(5)\nprint(now() - start)\nstart = now()\nmc.wait(0)\nprint(now() - start)\nprint(mc.wait(1) == nil)\n";
+    runner::launch();
+    while running == 1 { wait(1); }
+    check_error("");
+    assert_eq(out.len(), 4, "lines printed");
+    check_line(0, "1");
+    check_line(1, "5");
+    check_line(2, "0");
+    check_line(3, "true");
+}

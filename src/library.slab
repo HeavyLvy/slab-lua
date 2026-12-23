@@ -120,6 +120,7 @@ const LIBRARY: list<Table> = [
     ] },
     Table { a: [], e: [
         Entry { k: Val { t: 4, i: 0, s: "command" }, v: Val { t: 7, i: 70, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "wait" }, v: Val { t: 7, i: 71, s: "" } },
     ] },
 ];
 
@@ -250,7 +251,8 @@ pub fn call(id: int, n: int) {
         return;
     }
     if id < F_MC_COMMAND { string_call(id); return; }
-    mc_command();
+    if id == F_MC_COMMAND { mc_command(); return; }
+    mc_wait();
 }
 
 // --- basics -------------------------------------------------------------------------------------
@@ -716,4 +718,10 @@ fn mc_command() {
     let r = run_command(command);
     give_bool(r.is_ok());
     if let Ok(n) = r { give_int(n); } else { give(NIL); }
+}
+
+/// Sleep for a number of ticks (1 when not given). The program goes on in the first tick after.
+fn mc_wait() {
+    let ticks = int_arg_or(0, 1);
+    if running == 1 && ticks > 0 { waiting = ticks; }
 }

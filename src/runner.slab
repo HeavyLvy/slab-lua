@@ -19,6 +19,7 @@ pub fn launch() {
     out = [];
     has_quotes = false;
     running = 1;
+    waiting = 0;
     ticks_used = 0;
     compiling = true;
     start run_program();
@@ -99,7 +100,8 @@ fn link_slice() -> bool {
 fn run_slice() {
     spent = 0;
     ticks_used += 1;
-    while running == 1 && spent < speed {
+    if waiting > 0 { waiting -= 1; }
+    while running == 1 && waiting == 0 && spent < speed {
         vm::step();
         spent += 1;
     }

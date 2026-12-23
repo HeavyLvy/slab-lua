@@ -161,6 +161,8 @@ pub global running: int = 0;
 pub global speed: int = 750;
 /// What this tick has used of `speed`. An instruction is 1; built-in functions that loop add more.
 pub global spent: int = 0;
+/// Ticks left to sleep, set by `mc.wait`.
+pub global waiting: int = 0;
 /// The error that stopped the last program, or "".
 pub global err: str = "";
 /// The last lines the program printed (at most 100).
