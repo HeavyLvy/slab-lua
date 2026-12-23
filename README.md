@@ -2,7 +2,9 @@
 
 A Lua interpreter that runs in vanilla Minecraft Java 26.3. No mods and no server plugins: the lexer, the compiler and the virtual machine are all Minecraft commands, in one data pack.
 
-<!-- demo clip goes here -->
+[![Watch the demo: Lua running inside Minecraft](https://i.ytimg.com/vi/AfAEGDoBuHc/maxresdefault.jpg)](https://www.youtube.com/watch?v=AfAEGDoBuHc)
+
+*Click to watch the 45-second demo on YouTube.*
 
 It is written in [**slab**](https://github.com/HeavyLvy/slab), a small typed language that compiles to data packs, and it exists to show what slab can do. The whole interpreter is about 4,000 lines of slab, tests included, which become about 1,250 `.mcfunction` files.
 
