@@ -1,0 +1,180 @@
+//! Arithmetic and comparison on the registers `x` and `y`. Ints are 32-bit scoreboard numbers;
+//! floats are 32-bit NBT floats, calculated by the game's `compute`.
+
+import std::*;
+import game::*;
+import state::*;
+import text;
+
+/// Operands of float commands: any numeric NBT tag.
+global fx: str = "";
+global fy: str = "";
+global fz: str = "";
+global quotient: str = "";
+global joined: str = "";
+global ax: str = "";
+global ay: str = "";
+
+fn error_here(msg: str) {
+    fail(f"line {cur.l}: {msg}");
+}
+
+/// `x = x <op> y`, `op` being the token of the operator.
+pub fn arith(op: int) {
+    let tx = x.t;
+    let ty = y.t;
+    if tx == T_INT && ty == T_INT && op != K_SLASH && op != K_CARET && op != K_CONCAT {
+        let a = x.i;
+        let b = y.i;
+        if op == K_PLUS { vi.i = a + b; x = vi; return; }
+        if op == K_MINUS { vi.i = a - b; x = vi; return; }
+        if op == K_STAR { vi.i = a * b; x = vi; return; }
+        if b == 0 {
+            if op == K_PERCENT { error_here("attempt to perform 'n%%0'"); } else { error_here("attempt to perform 'n//0'"); }
+            return;
+        }
+        if op == K_PERCENT { vi.i = a % b; } else { vi.i = a / b; }
+        x = vi;
+        return;
+    }
+    if op == K_CONCAT { concat(tx, ty); return; }
+    if !load_operands(op) { return; }
+    // a command that changes nothing counts as failed, so the old result has to go first
+    fz = "";
+    let mut ok = false;
+    if op == K_PLUS { ok = run_command("data modify storage lua:globals numbers__fz set compute default float {type:\"minecraft:add\",inputs:[{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fx\"},{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fy\"}]}").is_ok(); }
+    if op == K_MINUS { ok = run_command("data modify storage lua:globals numbers__fz set compute default float {type:\"minecraft:sub\",left:{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fx\"},right:{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fy\"}}").is_ok(); }
+    if op == K_STAR { ok = run_command("data modify storage lua:globals numbers__fz set compute default float {type:\"minecraft:mul\",inputs:[{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fx\"},{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fy\"}]}").is_ok(); }
+    if op == K_CARET { ok = run_command("data modify storage lua:globals numbers__fz set compute default float {type:\"minecraft:pow\",base:{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fx\"},exponent:{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fy\"}}").is_ok(); }
+    if op == K_SLASH || op == K_IDIV || op == K_PERCENT {
+        if sign_of_fy() == 0 {
+            error_here("division by zero (this Lua has no inf or nan)");
+            return;
+        }
+        ok = run_command("data modify storage lua:globals numbers__fz set compute default float {type:\"minecraft:div\",left:{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fx\"},right:{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fy\"}}").is_ok();
+        if op != K_SLASH {
+            run_command("data modify storage lua:globals numbers__fz set compute default float {type:\"minecraft:floor\",input:{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fz\"}}");
+        }
+        if op == K_PERCENT {
+            // a - floor(a / b) * b
+            quotient = fz;
+            fz = "";
+            ok = run_command("data modify storage lua:globals numbers__fz set compute default float {type:\"minecraft:sub\",left:{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fx\"},right:{type:\"minecraft:mul\",inputs:[{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__quotient\"},{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fy\"}]}}").is_ok();
+        }
+    }
+    if !ok { error_here("number out of range"); return; }
+    x = Val { t: 3, i: 0, s: fz };
+}
+
+/// Put `x` and `y` in `fx` and `fy`; an error when one of them is not a number.
+fn load_operands(op: int) -> bool {
+    let tx = x.t;
+    let ty = y.t;
+    if tx == T_INT { run_command("data modify storage lua:globals numbers__fx set from storage lua:globals state__x.i"); } else if tx == T_FLOAT { fx = x.s; } else { return bad_operand(tx); }
+    if ty == T_INT { run_command("data modify storage lua:globals numbers__fy set from storage lua:globals state__y.i"); } else if ty == T_FLOAT { fy = y.s; } else { return bad_operand(ty); }
+    return op != 0;
+}
+
+fn bad_operand(kind: int) -> bool {
+    error_here(f"attempt to perform arithmetic on a {text::type_name(kind)} value");
+    return false;
+}
+
+/// -1, 0 or 1. `data get` rounds down, so a number between -1 and 0 reads as -1.
+fn sign_of_fy() -> int {
+    if run_command("data get storage lua:globals numbers__fy").unwrap_or(0) < 0 { return -1; }
+    if run_command("data get storage lua:globals numbers__fy -1").unwrap_or(0) < 0 { return 1; }
+    return 0;
+}
+
+fn concat(tx: int, ty: int) {
+    if (tx < T_INT || tx > T_STR) || (ty < T_INT || ty > T_STR) {
+        let mut bad = ty;
+        if tx < T_INT || tx > T_STR { bad = tx; }
+        error_here(f"attempt to concatenate a {text::type_name(bad)} value");
+        return;
+    }
+    if tx == T_STR { ax = x.s; } else { ax = text::to_text(x); }
+    if ty == T_STR { ay = y.s; } else { ay = text::to_text(y); }
+    joined = f"{ax}{ay}";
+    vs.s = joined;
+    x = vs;
+}
+
+/// `x <op> y` for the comparison token `op`.
+pub fn compare(op: int) -> bool {
+    let tx = x.t;
+    let ty = y.t;
+    if tx == T_INT && ty == T_INT {
+        let a = x.i;
+        let b = y.i;
+        if op == K_LT { return a < b; }
+        if op == K_LE { return a <= b; }
+        if op == K_EQ { return a == b; }
+        if op == K_GT { return a > b; }
+        if op == K_GE { return a >= b; }
+        return a != b;
+    }
+    let numeric = (tx == T_INT || tx == T_FLOAT) && (ty == T_INT || ty == T_FLOAT);
+    if !numeric {
+        if op == K_EQ { return x == y; }
+        if op == K_NE { return x != y; }
+        if tx != T_STR || ty != T_STR {
+            error_here(f"attempt to compare {text::type_name(tx)} with {text::type_name(ty)}");
+            return false;
+        }
+        let order = text_order(x.s, y.s);
+        if op == K_LT { return order < 0; }
+        if op == K_LE { return order <= 0; }
+        if op == K_GT { return order > 0; }
+        return order >= 0;
+    }
+    if !load_operands(op) { return false; }
+    run_command("data modify storage lua:globals numbers__fy set compute default float {type:\"minecraft:sub\",left:{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fx\"},right:{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fy\"}}");
+    let sign = sign_of_fy();
+    if op == K_LT { return sign < 0; }
+    if op == K_LE { return sign <= 0; }
+    if op == K_EQ { return sign == 0; }
+    if op == K_GT { return sign > 0; }
+    if op == K_GE { return sign >= 0; }
+    return sign != 0;
+}
+
+/// Alphabetical order by character code: negative, 0 or positive.
+fn text_order(a: str, b: str) -> int {
+    let la = a.len();
+    let lb = b.len();
+    let mut i = 0;
+    while i < la && i < lb {
+        let ca = text::slice(a, i, i + 1);
+        let cb = text::slice(b, i, i + 1);
+        if ca != cb { return text::code_of(ca) - text::code_of(cb); }
+        i += 1;
+    }
+    return la - lb;
+}
+
+/// `floor(v)` as an int, for a value that is a number.
+pub fn floor_of(v: Val) -> int {
+    if v.t == T_INT { return v.i; }
+    fx = v.s;
+    return run_command("data get storage lua:globals numbers__fx").unwrap_or(0);
+}
+
+/// `x = fn(v)` for the one-argument float functions: 0 convert to float, 1 sqrt, 2 sin, 3 cos.
+pub fn float_function(v: Val, which: int) {
+    if v.t == T_INT {
+        x = v;
+        run_command("data modify storage lua:globals numbers__fx set from storage lua:globals state__x.i");
+    } else {
+        fx = v.s;
+    }
+    fz = "";
+    let mut ok = false;
+    if which == 0 { ok = run_command("data modify storage lua:globals numbers__fz set compute default float {type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fx\"}").is_ok(); }
+    if which == 1 { ok = run_command("data modify storage lua:globals numbers__fz set compute default float {type:\"minecraft:sqrt\",input:{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fx\"}}").is_ok(); }
+    if which == 2 { ok = run_command("data modify storage lua:globals numbers__fz set compute default float {type:\"minecraft:sin\",input:{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fx\"}}").is_ok(); }
+    if which == 3 { ok = run_command("data modify storage lua:globals numbers__fz set compute default float {type:\"minecraft:cos\",input:{type:\"minecraft:storage\",storage:\"lua:globals\",path:\"numbers__fx\"}}").is_ok(); }
+    if !ok { error_here("number out of range"); }
+    x = Val { t: 3, i: 0, s: fz };
+}

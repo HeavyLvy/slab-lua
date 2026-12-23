@@ -1,0 +1,302 @@
+//! Source text to tokens. `begin` starts, then every call of `lex_token` adds one token to `toks`.
+
+import std::*;
+import game::*;
+import state::*;
+import text;
+
+global rest: str = "";
+/// The character being looked at, already taken off `rest`; "" at the end of the source.
+global ch: str = "";
+/// How many characters are left in `rest`.
+global left: int = 0;
+global total: int = 0;
+global line: int = 1;
+global word: str = "";
+
+pub fn begin() {
+    rest = src;
+    total = src.len();
+    left = total;
+    line = 1;
+    toks = [];
+    next();
+}
+
+fn next() {
+    if left <= 0 {
+        ch = "";
+        left = -1;
+        return;
+    }
+    run_command("data modify storage lua:globals lexer__ch set string storage lua:globals lexer__rest 0 1");
+    left -= 1;
+    spent += 1;
+    if left == 0 { rest = ""; return; }
+    run_command("data modify storage lua:globals lexer__rest set string storage lua:globals lexer__rest 1");
+}
+
+/// The position of `ch` in the source.
+fn here() -> int {
+    return total - left - 1;
+}
+
+/// `word = src[from..to]`
+fn cut(from: int, to: int) {
+    word = "";
+    if to > from {
+        run_command(f"data modify storage lua:globals lexer__word set string storage lua:globals state__src {from} {to}");
+    }
+}
+
+fn fail_here(msg: str) {
+    fail(f"line {line}: {msg}");
+}
+
+fn add(kind: int) {
+    toks.push(Tok { k: kind, l: line, v: NIL });
+}
+
+/// Read one token (skipping what is before it). False when there is nothing more to read.
+pub fn lex_token() -> bool {
+    while ch == " " || ch == "\n" || ch == "\t" || ch == "\r" {
+        if ch == "\n" { line += 1; }
+        next();
+    }
+    if left < 0 {
+        add(K_EOF);
+        return false;
+    }
+    if ch == "\"" || ch == "'" {
+        read_string();
+        return running == 1;
+    }
+    if ch == "\\" {
+        fail_here("unexpected symbol");
+        return false;
+    }
+    let kind = text::class_of(ch);
+    if kind == 0 {
+        fail_here(f"unexpected symbol near '{ch}'");
+        return false;
+    }
+    if kind == 1 {
+        read_name();
+    } else if kind == 2 {
+        read_number(here());
+    } else {
+        read_symbol(kind);
+    }
+    return running == 1;
+}
+
+fn read_name() {
+    let start_at = here();
+    let mut more = true;
+    while more {
+        next();
+        more = false;
+        if ch != "\"" && ch != "\\" && left >= 0 {
+            let kind = text::class_of(ch);
+            more = kind == 1 || kind == 2;
+        }
+    }
+    cut(start_at, here());
+    let keyword = run_command(f"data get storage lua:globals state__keywords.\"{word}\"");
+    if let Ok(k) = keyword {
+        add(k);
+        return;
+    }
+    toks.push(Tok { k: K_NAME, l: line, v: Val { t: T_STR, i: 0, s: word } });
+}
+
+fn read_number(start_at: int) {
+    let mut more = true;
+    let mut signed = false;
+    let mut size = here() - start_at;
+    let mut hex = false;
+    while more {
+        // a sign belongs to the number right after an exponent: 1e-5
+        signed = !hex && (ch == "e" || ch == "E");
+        if size == 1 && (ch == "x" || ch == "X") { hex = true; }
+        next();
+        size += 1;
+        more = false;
+        if ch != "\"" && ch != "\\" && left >= 0 {
+            let kind = text::class_of(ch);
+            more = kind == 1 || kind == 2 || ch == "." || (signed && (ch == "+" || ch == "-"));
+        }
+    }
+    cut(start_at, here());
+    if !text::to_number(word) {
+        fail_here(f"malformed number near '{word}'");
+        return;
+    }
+    toks.push(Tok { k: K_NUM, l: line, v: x });
+}
+
+fn read_symbol(kind: int) {
+    let start_at = here();
+    let first = ch;
+    next();
+    if kind == K_MINUS && ch == "-" {
+        next();
+        read_comment();
+        return;
+    }
+    if kind == K_LBRACK && (ch == "[" || ch == "=") {
+        read_long(true);
+        return;
+    }
+    if kind == K_DOT {
+        if ch == "." {
+            next();
+            if ch == "." {
+                next();
+                add(K_DOTS);
+                return;
+            }
+            add(K_CONCAT);
+            return;
+        }
+        let mut digit = false;
+        if ch != "\"" && ch != "\\" && left >= 0 { digit = text::class_of(ch) == 2; }
+        if digit { read_number(start_at); return; }
+        add(K_DOT);
+        return;
+    }
+    if ch == "=" {
+        let mut wide = 0;
+        if kind == K_ASSIGN { wide = K_EQ; }
+        if kind == K_TILDE { wide = K_NE; }
+        if kind == K_LT { wide = K_LE; }
+        if kind == K_GT { wide = K_GE; }
+        if wide > 0 {
+            next();
+            add(wide);
+            return;
+        }
+    }
+    if kind == K_SLASH && ch == "/" { next(); add(K_IDIV); return; }
+    if kind == K_COLON && ch == ":" { next(); add(K_DCOLON); return; }
+    if kind == K_TILDE || ((kind == K_LT || kind == K_GT) && ch == first) {
+        fail_here("bitwise operators are not supported");
+        return;
+    }
+    add(kind);
+}
+
+fn read_comment() {
+    if ch == "[" {
+        next();
+        if ch == "[" || ch == "=" {
+            read_long(false);
+            return;
+        }
+    }
+    while left >= 0 && ch != "\n" { next(); }
+}
+
+/// The rest of `[[ .. ]]` or `[==[ .. ]==]`, from the character after the first bracket.
+fn read_long(keep: bool) {
+    let first_line = line;
+    let mut level = 0;
+    while ch == "=" { level += 1; next(); }
+    if ch != "[" { fail_here("invalid long string delimiter"); return; }
+    next();
+    if ch == "\n" { line += 1; next(); }
+    let mut text_so_far = "";
+    let mut start_at = here();
+    let mut closing = -1;                      // number of `=` seen after a `]`, -1 when none
+    let mut close_at = 0;
+    let mut open = true;
+    while open {
+        if left < 0 {
+            line = first_line;
+            fail_here("unfinished long string or comment");
+            return;
+        }
+        if ch == "]" {
+            if closing == level {
+                open = false;
+            } else {
+                closing = 0;
+                close_at = here();
+            }
+        } else if ch == "=" && closing >= 0 {
+            closing += 1;
+        } else {
+            closing = -1;
+            if ch == "\n" { line += 1; }
+            if ch == "\"" || ch == "\\" {
+                cut(start_at, here());
+                if ch == "\\" { text_so_far = text_so_far + word + text::BACKSLASH; } else { text_so_far = text_so_far + word + text::QUOTE; }
+                has_quotes = true;
+                start_at = here() + 1;
+            }
+        }
+        next();
+    }
+    if !keep { return; }
+    cut(start_at, close_at);
+    toks.push(Tok { k: K_STR, l: line, v: Val { t: T_STR, i: 0, s: text_so_far + word } });
+}
+
+fn read_string() {
+    let quote = ch;
+    let mut text_so_far = "";
+    next();
+    let mut start_at = here();
+    while ch != quote {
+        if left < 0 || ch == "\n" { fail_here("unfinished string"); return; }
+        if ch == "\"" {
+            cut(start_at, here());
+            text_so_far = text_so_far + word + text::QUOTE;
+            has_quotes = true;
+            start_at = here() + 1;
+        } else if ch == "\\" {
+            cut(start_at, here());
+            text_so_far = text_so_far + word;
+            next();
+            text_so_far = text_so_far + read_escape();
+            if running == 0 { return; }
+            start_at = here() + 1;
+        }
+        next();
+    }
+    cut(start_at, here());
+    next();
+    toks.push(Tok { k: K_STR, l: line, v: Val { t: T_STR, i: 0, s: text_so_far + word } });
+}
+
+/// The character after a backslash; leaves `ch` on the last character of the escape.
+fn read_escape() -> str {
+    if ch == "n" { return "\n"; }
+    if ch == "t" { return "\t"; }
+    if ch == "r" { return "\r"; }
+    if ch == "'" { return "'"; }
+    if ch == "\n" { line += 1; return "\n"; }
+    if ch == "\"" { has_quotes = true; return text::QUOTE; }
+    if ch == "\\" { has_quotes = true; return text::BACKSLASH; }
+    if text::class_of(ch) == 2 {
+        // up to three digits; look ahead in `rest` so the last digit stays in `ch`
+        let mut value = text::code_of(ch) - 48;
+        let mut count = 1;
+        while count < 3 {
+            count += 1;
+            let ahead = text::slice(rest, 0, 1);
+            let mut digit = false;
+            if ahead != "\"" && ahead != "\\" && ahead != "" { digit = text::class_of(ahead) == 2; }
+            if digit {
+                next();
+                value = value * 10 + text::code_of(ch) - 48;
+            } else {
+                count = 3;
+            }
+        }
+        if value == 34 || value == 92 { has_quotes = true; }
+        return text::char_of(value);
+    }
+    fail_here("invalid escape sequence");
+    return "";
+}

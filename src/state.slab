@@ -1,0 +1,227 @@
+//! Everything the lexer, compiler and VM share: the value type, the token and instruction
+//! formats, the lookup tables and all state.
+//!
+//! Some globals are also reached by raw commands as `lua:globals state__<name>` (slab has no
+//! string slicing, `prepend` or list removal), so renaming one means renaming it there too.
+
+import std::*;
+import game::*;
+
+/// A Lua value. `t` says what it is (the `T_` constants), `i` holds ints, bools and ids into
+/// `heap`/`clos`/the natives, `s` holds text. A float keeps a real NBT float in `s`; slab only
+/// ever copies it.
+pub struct Val {
+    t: int,
+    i: int,
+    s: str,
+}
+
+pub const T_NIL: int = 0;
+pub const T_BOOL: int = 1;
+pub const T_INT: int = 2;
+pub const T_FLOAT: int = 3;
+pub const T_STR: int = 4;
+pub const T_TABLE: int = 5;
+pub const T_FUNC: int = 6;
+pub const T_NATIVE: int = 7;
+pub const T_BOX: int = 9;
+
+pub const NIL: Val = Val { t: 0, i: 0, s: "" };
+pub const TRUE_V: Val = Val { t: 1, i: 1, s: "" };
+pub const FALSE_V: Val = Val { t: 1, i: 0, s: "" };
+
+/// A token: kind (`K_`), line and, for names and literals, the value.
+pub struct Tok {
+    k: int,
+    l: int,
+    v: Val,
+}
+
+pub const K_EOF: int = 0;
+pub const K_NAME: int = 1;
+pub const K_NUM: int = 2;
+pub const K_STR: int = 3;
+pub const K_AND: int = 10;
+pub const K_BREAK: int = 11;
+pub const K_DO: int = 12;
+pub const K_ELSE: int = 13;
+pub const K_ELSEIF: int = 14;
+pub const K_END: int = 15;
+pub const K_FALSE: int = 16;
+pub const K_FOR: int = 17;
+pub const K_FUNCTION: int = 18;
+pub const K_GOTO: int = 19;
+pub const K_IF: int = 20;
+pub const K_IN: int = 21;
+pub const K_LOCAL: int = 22;
+pub const K_NIL: int = 23;
+pub const K_NOT: int = 24;
+pub const K_OR: int = 25;
+pub const K_REPEAT: int = 26;
+pub const K_RETURN: int = 27;
+pub const K_THEN: int = 28;
+pub const K_TRUE: int = 29;
+pub const K_UNTIL: int = 30;
+pub const K_WHILE: int = 31;
+pub const K_PLUS: int = 40;
+pub const K_MINUS: int = 41;
+pub const K_STAR: int = 42;
+pub const K_SLASH: int = 43;
+pub const K_PERCENT: int = 44;
+pub const K_CARET: int = 45;
+pub const K_HASH: int = 46;
+pub const K_EQ: int = 47;
+pub const K_NE: int = 48;
+pub const K_LE: int = 49;
+pub const K_GE: int = 50;
+pub const K_LT: int = 51;
+pub const K_GT: int = 52;
+pub const K_ASSIGN: int = 53;
+pub const K_LPAREN: int = 54;
+pub const K_RPAREN: int = 55;
+pub const K_LBRACE: int = 56;
+pub const K_RBRACE: int = 57;
+pub const K_LBRACK: int = 58;
+pub const K_RBRACK: int = 59;
+pub const K_DCOLON: int = 60;
+pub const K_SEMI: int = 61;
+pub const K_COLON: int = 62;
+pub const K_COMMA: int = 63;
+pub const K_DOT: int = 64;
+pub const K_CONCAT: int = 65;
+pub const K_DOTS: int = 66;
+pub const K_IDIV: int = 67;
+pub const K_TILDE: int = 68;
+
+/// One instruction: opcode (`OP_` in `ops`), two operands, source line, and a constant or name.
+pub struct Ins {
+    o: int,
+    a: int,
+    b: int,
+    l: int,
+    k: Val,
+}
+
+/// A compiled function. `caps` lists what a closure captures: a local slot of the enclosing
+/// function (0 and up) or one of its own upvalues (-1 and down). `boxed` are parameters that get
+/// captured, `pad` the nils that fill the remaining local slots. `ups` is only filled in closures.
+pub struct Proto {
+    pc: int,
+    np: int,
+    va: int,
+    ns: int,
+    nu: int,
+    caps: list<int>,
+    boxed: list<int>,
+    pad: list<Val>,
+    ups: list<int>,
+}
+
+/// A table: values for keys 1..n in `a`, everything else as entries in `e`.
+pub struct Entry {
+    k: Val,
+    v: Val,
+}
+pub struct Table {
+    a: list<Val>,
+    e: list<Entry>,
+}
+
+/// A running `for`. `f`: 0 int loop, 1 float loop, 2 generic loop.
+pub struct Loop {
+    f: int,
+    i: int,
+    n: int,
+    d: int,
+    x: Val,
+    y: Val,
+    z: Val,
+}
+
+pub struct Frame {
+    pc: int,
+    want: int,
+    loc: list<Val>,
+    ups: list<int>,
+    va: list<Val>,
+    lps: list<Loop>,
+}
+
+pub struct GlobalName {
+    n: str,
+    x: int,
+}
+
+// --- control ------------------------------------------------------------------------------------
+/// 1 while a program is being compiled or run.
+pub global running: int = 0;
+/// How many instructions a program may run per tick. More is faster, but a tick that takes longer
+/// than 50 ms makes the server lag. Change it in game with
+/// `/scoreboard players set #g.state__speed lua 2000`.
+pub global speed: int = 750;
+/// What this tick has used of `speed`. An instruction is 1; built-in functions that loop add more.
+pub global spent: int = 0;
+/// The error that stopped the last program, or "".
+pub global err: str = "";
+/// The last lines the program printed (at most 100).
+pub global out: list<str> = [];
+/// Whether any string may hold a stand-in for `"` or `\\` (see `text`).
+pub global has_quotes: bool = false;
+
+// --- source and tokens --------------------------------------------------------------------------
+pub global src: str = "";
+pub global toks: list<Tok> = [];
+
+// --- compiled program ---------------------------------------------------------------------------
+pub global code: list<Ins> = [];
+pub global protos: list<Proto> = [];
+pub global gnames: list<GlobalName> = [];
+
+// --- the machine --------------------------------------------------------------------------------
+pub global pc: int = 0;
+pub global cur: Ins = Ins { o: 0, a: 0, b: 0, l: 0, k: Val { t: 0, i: 0, s: "" } };
+pub global stk: list<Val> = [];
+pub global loc: list<Val> = [];
+pub global ups: list<int> = [];
+pub global va: list<Val> = [];
+pub global lps: list<Loop> = [];
+pub global frames: list<Frame> = [];
+pub global depth: int = 0;
+pub global gvals: list<Val> = [];
+pub global heap: list<Table> = [];
+pub global clos: list<Proto> = [];
+pub global cells: list<Val> = [];
+/// How many values the last open call, `...` or return left on the stack.
+pub global nres: int = 0;
+/// The arguments of the native function being called.
+pub global args: list<Val> = [];
+
+// --- registers ----------------------------------------------------------------------------------
+pub global x: Val = Val { t: 0, i: 0, s: "" };
+pub global y: Val = Val { t: 0, i: 0, s: "" };
+pub global z: Val = Val { t: 0, i: 0, s: "" };
+/// An int value to fill in and copy: cheaper than building a struct each time.
+pub global vi: Val = Val { t: 2, i: 0, s: "" };
+pub global vs: Val = Val { t: 4, i: 0, s: "" };
+
+// --- lookup tables (compounds, filled by `init_tables`, read with raw commands) -----------------
+pub global char_class: str = "";
+pub global keywords: str = "";
+pub global char_code: str = "";
+
+/// Printable ASCII from code 32, with the stand-ins for `"` and `\`.
+pub global ascii: str = " !#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+
+/// Fill the lookup tables. Runs on every load, so a new version of the pack replaces them.
+pub fn init_tables() {
+    run_command("data modify storage lua:globals state__char_class set value {\"a\":1,\"b\":1,\"c\":1,\"d\":1,\"e\":1,\"f\":1,\"g\":1,\"h\":1,\"i\":1,\"j\":1,\"k\":1,\"l\":1,\"m\":1,\"n\":1,\"o\":1,\"p\":1,\"q\":1,\"r\":1,\"s\":1,\"t\":1,\"u\":1,\"v\":1,\"w\":1,\"x\":1,\"y\":1,\"z\":1,\"A\":1,\"B\":1,\"C\":1,\"D\":1,\"E\":1,\"F\":1,\"G\":1,\"H\":1,\"I\":1,\"J\":1,\"K\":1,\"L\":1,\"M\":1,\"N\":1,\"O\":1,\"P\":1,\"Q\":1,\"R\":1,\"S\":1,\"T\":1,\"U\":1,\"V\":1,\"W\":1,\"X\":1,\"Y\":1,\"Z\":1,\"_\":1,\"0\":2,\"1\":2,\"2\":2,\"3\":2,\"4\":2,\"5\":2,\"6\":2,\"7\":2,\"8\":2,\"9\":2,\"+\":40,\"-\":41,\"*\":42,\"/\":43,\"%\":44,\"^\":45,\"#\":46,\"<\":51,\">\":52,\"=\":53,\"(\":54,\")\":55,\"{\":56,\"}\":57,\"[\":58,\"]\":59,\";\":61,\":\":62,\",\":63,\".\":64,\"~\":68}");
+    run_command("data modify storage lua:globals state__keywords set value {\"and\":10,\"break\":11,\"do\":12,\"else\":13,\"elseif\":14,\"end\":15,\"false\":16,\"for\":17,\"function\":18,\"goto\":19,\"if\":20,\"in\":21,\"local\":22,\"nil\":23,\"not\":24,\"or\":25,\"repeat\":26,\"return\":27,\"then\":28,\"true\":29,\"until\":30,\"while\":31}");
+    run_command("data modify storage lua:globals state__char_code set value {\" \":32,\"!\":33,\"\":34,\"#\":35,\"$\":36,\"%\":37,\"&\":38,\"'\":39,\"(\":40,\")\":41,\"*\":42,\"+\":43,\",\":44,\"-\":45,\".\":46,\"/\":47,\"0\":48,\"1\":49,\"2\":50,\"3\":51,\"4\":52,\"5\":53,\"6\":54,\"7\":55,\"8\":56,\"9\":57,\":\":58,\";\":59,\"<\":60,\"=\":61,\">\":62,\"?\":63,\"@\":64,\"A\":65,\"B\":66,\"C\":67,\"D\":68,\"E\":69,\"F\":70,\"G\":71,\"H\":72,\"I\":73,\"J\":74,\"K\":75,\"L\":76,\"M\":77,\"N\":78,\"O\":79,\"P\":80,\"Q\":81,\"R\":82,\"S\":83,\"T\":84,\"U\":85,\"V\":86,\"W\":87,\"X\":88,\"Y\":89,\"Z\":90,\"[\":91,\"\":92,\"]\":93,\"^\":94,\"_\":95,\"`\":96,\"a\":97,\"b\":98,\"c\":99,\"d\":100,\"e\":101,\"f\":102,\"g\":103,\"h\":104,\"i\":105,\"j\":106,\"k\":107,\"l\":108,\"m\":109,\"n\":110,\"o\":111,\"p\":112,\"q\":113,\"r\":114,\"s\":115,\"t\":116,\"u\":117,\"v\":118,\"w\":119,\"x\":120,\"y\":121,\"z\":122,\"{\":123,\"|\":124,\"}\":125,\"~\":126,\"\\n\":10,\"\\t\":9,\"\\r\":13}");
+}
+
+/// Stop the program with an error message.
+pub fn fail(msg: str) {
+    if running == 0 { return; }
+    err = msg;
+    running = 0;
+}

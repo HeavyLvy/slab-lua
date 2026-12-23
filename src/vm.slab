@@ -1,0 +1,494 @@
+//! The machine that runs the instructions. `step` runs one; the task in `main` calls it until
+//! `running` is 0, a slice per tick.
+
+import std::*;
+import game::*;
+import state::*;
+import ops::*;
+import text;
+import tables;
+import numbers;
+import library;
+
+const MAX_DEPTH: int = 1000;
+
+global fr: Frame = Frame { pc: 0, want: 0, loc: [], ups: [], va: [], lps: [] };
+global fc: Proto = Proto { pc: 0, np: 0, va: 0, ns: 0, nu: 0, caps: [], boxed: [], pad: [], ups: [] };
+global lp: Loop = Loop { f: 0, i: 0, n: 0, d: 0, x: Val { t: 0, i: 0, s: "" }, y: Val { t: 0, i: 0, s: "" }, z: Val { t: 0, i: 0, s: "" } };
+global stash: list<Val> = [];
+global box: Val = Val { t: 9, i: 0, s: "" };
+
+pub fn begin() {
+    pc = protos[0].pc;
+    loc = protos[0].pad;
+    stk = [];
+    ups = [];
+    va = [];
+    lps = [];
+    frames = [];
+    clos = [];
+    cells = [];
+    stash = [];
+    depth = 0;
+    nres = 0;
+    library::begin();
+    while gvals.len() < gnames.len() { gvals.push(NIL); }
+}
+
+fn drop_top() {
+    run_command("data remove storage lua:globals state__stk[-1]");
+}
+
+fn error_here(msg: str) {
+    fail(f"line {cur.l}: {msg}");
+}
+
+/// ` (local 'x')`-like text for error messages, or "".
+fn name_hint(v: Val) -> str {
+    if v.t == T_STR { return f" ('{v.s}')"; }
+    return "";
+}
+
+/// Whether the value in `x` counts as true.
+fn truthy() -> bool {
+    let kind = x.t;
+    if kind > T_BOOL { return true; }
+    if kind == T_NIL { return false; }
+    return x.i == 1;
+}
+
+pub fn step() {
+    cur = code[pc];
+    pc += 1;
+    let o = cur.o;
+    if o <= OP_BINK {
+        if o == OP_GETL { stk.push(loc[cur.a]); return; }
+        if o == OP_PUSHK { stk.push(cur.k); return; }
+        if o == OP_SETL { loc[cur.a] = stk[-1]; drop_top(); return; }
+        x = stk[-1];
+        y = cur.k;
+        numbers::arith(cur.a);
+        stk[-1] = x;
+        return;
+    }
+    if o <= OP_CALL {
+        if o == OP_CMPKJ {
+            x = stk[-1];
+            y = cur.k;
+            drop_top();
+            if !numbers::compare(cur.a) { pc = cur.b; }
+            return;
+        }
+        if o == OP_GETG { stk.push(gvals[cur.a]); return; }
+        if o == OP_BIN {
+            y = stk[-1];
+            drop_top();
+            x = stk[-1];
+            numbers::arith(cur.a);
+            stk[-1] = x;
+            return;
+        }
+        if o == OP_CMPJ {
+            y = stk[-1];
+            drop_top();
+            x = stk[-1];
+            drop_top();
+            if !numbers::compare(cur.a) { pc = cur.b; }
+            return;
+        }
+        if o == OP_GETFIELD {
+            y = cur.k;
+            x = stk[-1];
+            index();
+            stk[-1] = x;
+            return;
+        }
+        if o == OP_GETINDEX {
+            y = stk[-1];
+            drop_top();
+            x = stk[-1];
+            index();
+            stk[-1] = x;
+            return;
+        }
+        call(cur.a, cur.b);
+        return;
+    }
+    if o <= OP_RET {
+        if o == OP_JMP { pc = cur.b; return; }
+        if o == OP_JF {
+            x = stk[-1];
+            drop_top();
+            if !truthy() { pc = cur.b; }
+            return;
+        }
+        if o == OP_FORLOOP { for_next(); return; }
+        if o == OP_SETG { gvals[cur.a] = stk[-1]; drop_top(); return; }
+        if o == OP_SETFIELD {
+            z = stk[-1];
+            drop_top();
+            y = cur.k;
+            set_index();
+            drop_top();
+            return;
+        }
+        if o == OP_SETINDEX {
+            z = stk[-1];
+            drop_top();
+            y = stk[-1];
+            drop_top();
+            set_index();
+            drop_top();
+            return;
+        }
+        give_back(cur.a);
+        return;
+    }
+    if o <= OP_CLOSURE {
+        step_values(o);
+        return;
+    }
+    step_rest(o);
+}
+
+fn step_values(o: int) {
+    if o <= OP_CMPK {
+        if o == OP_CMP { y = stk[-1]; drop_top(); } else { y = cur.k; }
+        x = stk[-1];
+        if numbers::compare(cur.a) { stk[-1] = TRUE_V; } else { stk[-1] = FALSE_V; }
+        return;
+    }
+    if o == OP_JAND {
+        x = stk[-1];
+        if truthy() { drop_top(); } else { pc = cur.b; }
+        return;
+    }
+    if o == OP_JOR {
+        x = stk[-1];
+        if truthy() { pc = cur.b; } else { drop_top(); }
+        return;
+    }
+    if o == OP_GETB { stk.push(cells[loc[cur.a].i]); return; }
+    if o == OP_SETB { cells[loc[cur.a].i] = stk[-1]; drop_top(); return; }
+    if o == OP_DECLB {
+        box.i = cells.len();
+        cells.push(stk[-1]);
+        loc[cur.a] = box;
+        drop_top();
+        return;
+    }
+    if o == OP_GETU { stk.push(cells[ups[cur.a]]); return; }
+    if o == OP_SETU { cells[ups[cur.a]] = stk[-1]; drop_top(); return; }
+    if o == OP_SELF {
+        z = stk[-1];
+        y = cur.k;
+        x = z;
+        index();
+        stk[-1] = x;
+        stk.push(z);
+        return;
+    }
+    if o == OP_CALLM { call(cur.a + nres, cur.b); return; }
+    if o == OP_RETM { give_back(cur.a + nres); return; }
+    closure();
+}
+
+fn step_rest(o: int) {
+    if o <= OP_LEN {
+        if o == OP_VARARG { varargs(cur.b); return; }
+        if o == OP_NEWTABLE { stk.push(Val { t: T_TABLE, i: tables::create(), s: "" }); return; }
+        if o == OP_SETITEM {
+            z = stk[-1];
+            drop_top();
+            vi.i = cur.a;
+            y = vi;
+            tables::set(stk[-1].i);
+            return;
+        }
+        if o == OP_SETITEMM {
+            let mut n = nres;
+            let first = cur.a;
+            let id = stk[-1 - n].i;
+            for j in 0..n {
+                z = stk[j - n];
+                vi.i = first + j;
+                y = vi;
+                tables::set(id);
+            }
+            while n > 0 { drop_top(); n -= 1; }
+            return;
+        }
+        if o == OP_SETKV {
+            z = stk[-1];
+            drop_top();
+            y = stk[-1];
+            drop_top();
+            tables::set(stk[-1].i);
+            return;
+        }
+        x = stk[-1];
+        if o == OP_NOT { if truthy() { stk[-1] = FALSE_V; } else { stk[-1] = TRUE_V; } return; }
+        if o == OP_NEG {
+            y = x;
+            vi.i = 0;
+            x = vi;
+            numbers::arith(K_MINUS);
+            stk[-1] = x;
+            return;
+        }
+        if x.t == T_TABLE { vi.i = tables::length(x.i); } else if x.t == T_STR { vi.i = x.s.len(); } else { error_here(f"attempt to get length of a {text::type_name(x.t)} value{name_hint(cur.k)}"); }
+        stk[-1] = vi;
+        return;
+    }
+    if o == OP_FORPREP { for_begin(); return; }
+    if o == OP_TFORPREP {
+        lp.f = 2;
+        lp.z = stk[-1];
+        drop_top();
+        lp.y = stk[-1];
+        drop_top();
+        lp.x = stk[-1];
+        drop_top();
+        lps.push(lp);
+        pc = cur.b;
+        return;
+    }
+    if o == OP_TFORCALL {
+        stk.push(lps[-1].x);
+        stk.push(lps[-1].y);
+        stk.push(lps[-1].z);
+        call(2, cur.a);
+        return;
+    }
+    if o == OP_TFORTEST {
+        let n = cur.a;
+        x = stk[0 - n];
+        if x.t != T_NIL {
+            lps[-1].z = x;
+            pc = cur.b;
+            return;
+        }
+        for _i in 0..n { drop_top(); }
+        return;
+    }
+    if o == OP_POPLOOP { run_command("data remove storage lua:globals state__lps[-1]"); return; }
+    if o == OP_POP { for _i in 0..cur.a { drop_top(); } return; }
+    if o == OP_STASH {
+        for _i in 0..cur.a { stash.push(stk[-1]); drop_top(); }
+        return;
+    }
+    // OP_UNSTASH: the last value was moved first
+    stk.push(stash[0]);
+    run_command("data remove storage lua:globals vm__stash[0]");
+}
+
+// --- tables -------------------------------------------------------------------------------------
+
+/// `x = x[y]`
+fn index() {
+    let kind = x.t;
+    if kind == T_TABLE { tables::get(x.i); return; }
+    if kind == T_STR { tables::get(library::STRING_TABLE); return; }
+    let what = text::type_name(kind);
+    if y.t == T_STR { error_here(f"attempt to index a {what} value (field '{y.s}')"); } else { error_here(f"attempt to index a {what} value"); }
+}
+
+/// `top[y] = z`
+fn set_index() {
+    if stk[-1].t == T_TABLE { tables::set(stk[-1].i); return; }
+    let what = text::type_name(stk[-1].t);
+    if y.t == T_STR { error_here(f"attempt to index a {what} value (field '{y.s}')"); } else { error_here(f"attempt to index a {what} value"); }
+}
+
+// --- calls --------------------------------------------------------------------------------------
+
+/// Leave exactly `want` of the `nres` values on top of the stack (-1: leave them all).
+fn adjust(want: int) {
+    if want < 0 || want == nres { return; }
+    while nres > want { drop_top(); nres -= 1; }
+    while nres < want { stk.push(NIL); nres += 1; }
+}
+
+/// Call the function under the top `n` values with those as arguments.
+fn call(n: int, want: int) {
+    args = [];
+    for _i in 0..n {
+        run_command("data modify storage lua:globals state__args prepend from storage lua:globals state__stk[-1]");
+        drop_top();
+    }
+    let kind = stk[-1].t;
+    let id = stk[-1].i;
+    if kind == T_FUNC {
+        drop_top();
+        enter(id, n, want);
+        return;
+    }
+    if kind == T_NATIVE {
+        drop_top();
+        nres = 0;
+        library::call(id, n);
+        adjust(want);
+        return;
+    }
+    error_here(f"attempt to call a {text::type_name(kind)} value{name_hint(cur.k)}");
+}
+
+fn enter(id: int, n: int, want: int) {
+    if depth >= MAX_DEPTH { error_here("stack overflow"); return; }
+    depth += 1;
+    fr.pc = pc;
+    fr.want = want;
+    fr.loc = loc;
+    fr.ups = ups;
+    fr.va = va;
+    fr.lps = lps;
+    frames.push(fr);
+    lps = [];
+    va = [];
+    fc = clos[id];
+    pc = fc.pc;
+    ups = fc.ups;
+    loc = args;
+    let params = fc.np;
+    let mut have = n;
+    while have < params { loc.push(NIL); have += 1; }
+    if have > params {
+        let keep = fc.va == 1;
+        while have > params {
+            if keep { run_command("data modify storage lua:globals state__va prepend from storage lua:globals state__loc[-1]"); }
+            run_command("data remove storage lua:globals state__loc[-1]");
+            have -= 1;
+        }
+    }
+    run_command("data modify storage lua:globals state__loc append from storage lua:globals vm__fc.pad[]");
+    if fc.boxed.len() > 0 {
+        for slot in fc.boxed {
+            box.i = cells.len();
+            cells.push(loc[slot]);
+            loc[slot] = box;
+        }
+    }
+}
+
+/// Return the top `n` values.
+fn give_back(n: int) {
+    nres = n;
+    if depth == 0 {
+        running = 0;
+        return;
+    }
+    depth -= 1;
+    fr = frames[-1];
+    run_command("data remove storage lua:globals state__frames[-1]");
+    pc = fr.pc;
+    loc = fr.loc;
+    ups = fr.ups;
+    va = fr.va;
+    lps = fr.lps;
+    adjust(fr.want);
+}
+
+fn closure() {
+    fc = protos[cur.a];
+    for capture in fc.caps {
+        if capture >= 0 { fc.ups.push(loc[capture].i); } else { fc.ups.push(ups[-1 - capture]); }
+    }
+    fc.caps = [];
+    let id = clos.len();
+    clos.push(fc);
+    stk.push(Val { t: T_FUNC, i: id, s: "" });
+    pc = cur.b;
+}
+
+fn varargs(want: int) {
+    nres = va.len();
+    run_command("data modify storage lua:globals state__stk append from storage lua:globals state__va[]");
+    adjust(want);
+}
+
+// --- numeric for --------------------------------------------------------------------------------
+
+fn for_begin() {
+    z = stk[-1];
+    drop_top();
+    y = stk[-1];
+    drop_top();
+    x = stk[-1];
+    lp.x = x;
+    lp.y = y;
+    lp.z = z;
+    let mut go = false;
+    if x.t == T_INT && y.t == T_INT && z.t == T_INT {
+        let first = x.i;
+        let limit = y.i;
+        let by = z.i;
+        if by == 0 { error_here("'for' step is zero"); return; }
+        lp.f = 0;
+        lp.i = first;
+        lp.n = limit;
+        lp.d = by;
+        go = (by > 0 && first <= limit) || (by < 0 && first >= limit);
+    } else {
+        let tx = x.t;
+        let ty = y.t;
+        let tz = z.t;
+        if tx < T_INT || tx > T_FLOAT || ty < T_INT || ty > T_FLOAT || tz < T_INT || tz > T_FLOAT { error_here("'for' values must be numbers"); return; }
+        lp.f = 1;
+        numbers::float_function(x, 0);
+        lp.x = x;
+        stk[-1] = x;
+        go = float_loop_goes_on();
+    }
+    lps.push(lp);
+    if !go {
+        drop_top();
+        pc = cur.b;
+    }
+}
+
+/// Whether `x` is still within the limit `lp.y` for the step `lp.z`.
+fn float_loop_goes_on() -> bool {
+    let value = x;
+    x = lp.z;
+    vi.i = 0;
+    y = vi;
+    let up = numbers::compare(K_GT);
+    x = value;
+    y = lp.y;
+    if up { return numbers::compare(K_LE); }
+    return numbers::compare(K_GE);
+}
+
+fn for_next() {
+    if lps[-1].f == 0 {
+        let by = lps[-1].d;
+        let before = lps[-1].i;
+        let limit = lps[-1].n;
+        let after = before + by;
+        // the second half of each test is the end of the int range
+        if by > 0 && (after > limit || after < before) { return; }
+        if by < 0 && (after < limit || after > before) { return; }
+        lps[-1].i = after;
+        vi.i = after;
+        next_trip(vi);
+        return;
+    }
+    lp = lps[-1];
+    x = lp.x;
+    y = lp.z;
+    numbers::arith(K_PLUS);
+    lp.x = x;
+    lps[-1].x = x;
+    if float_loop_goes_on() { next_trip(lp.x); }
+}
+
+fn next_trip(value: Val) {
+    let slot = cur.a;
+    if slot < 0 {
+        stk.push(value);
+        pc = cur.b;
+        return;
+    }
+    loc[slot] = value;
+    pc = cur.b + 1;
+}

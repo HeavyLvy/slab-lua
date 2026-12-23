@@ -1,0 +1,51 @@
+//! The instruction set. The machine keeps operands on a stack. `a` and `b` are the operands of an
+//! instruction and `k` its constant; a jump target is always in `b`.
+
+pub const OP_GETL: int = 1;        // push local a
+pub const OP_PUSHK: int = 2;       // push k
+pub const OP_SETL: int = 3;        // local a = pop
+pub const OP_BINK: int = 4;        // x <a> k
+pub const OP_CMPKJ: int = 5;       // unless x <a> k: jump
+pub const OP_GETG: int = 6;        // push global a
+pub const OP_BIN: int = 7;         // x <a> y
+pub const OP_CMPJ: int = 8;        // unless x <a> y: jump
+pub const OP_GETFIELD: int = 9;    // t -> t[k]
+pub const OP_GETINDEX: int = 10;   // t, key -> t[key]
+pub const OP_CALL: int = 11;       // f, a arguments -> b results (-1: all, counted in nres)
+pub const OP_JMP: int = 12;
+pub const OP_JF: int = 13;         // pop, jump if false
+pub const OP_FORLOOP: int = 14;    // next trip: jump, with the value in local a (or pushed if a < 0)
+pub const OP_SETG: int = 15;
+pub const OP_SETFIELD: int = 16;   // t, v ->
+pub const OP_SETINDEX: int = 17;   // t, key, v ->
+pub const OP_RET: int = 18;        // return a values
+pub const OP_CMP: int = 19;
+pub const OP_CMPK: int = 20;
+pub const OP_JAND: int = 21;       // false: keep and jump, true: pop
+pub const OP_JOR: int = 22;        // true: keep and jump, false: pop
+pub const OP_GETB: int = 23;       // boxed (captured) local a
+pub const OP_SETB: int = 24;
+pub const OP_DECLB: int = 25;      // a new box for local a
+pub const OP_GETU: int = 26;       // upvalue a
+pub const OP_SETU: int = 27;
+pub const OP_SELF: int = 28;       // o -> o[k], o
+pub const OP_CALLM: int = 29;      // like CALL, plus nres arguments
+pub const OP_RETM: int = 30;
+pub const OP_CLOSURE: int = 31;    // push a closure of proto a, jump over its body
+pub const OP_VARARG: int = 32;     // push b values of `...` (-1: all)
+pub const OP_NEWTABLE: int = 33;
+pub const OP_SETITEM: int = 34;    // t, v -> t, with t[a] = v
+pub const OP_SETITEMM: int = 35;   // the same for nres values
+pub const OP_SETKV: int = 36;      // t, key, v -> t
+pub const OP_NOT: int = 37;
+pub const OP_NEG: int = 38;
+pub const OP_LEN: int = 39;
+pub const OP_FORPREP: int = 40;
+pub const OP_TFORPREP: int = 41;
+pub const OP_TFORCALL: int = 42;
+pub const OP_TFORTEST: int = 43;
+pub const OP_POPLOOP: int = 44;
+pub const OP_POP: int = 45;        // drop a values
+pub const OP_STASH: int = 46;      // move a values aside
+pub const OP_UNSTASH: int = 47;    // push the last of them back
+pub const OP_DECL: int = 50;       // only before linking: declare local a

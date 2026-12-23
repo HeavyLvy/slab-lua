@@ -1,0 +1,719 @@
+//! The built-in functions. A native function is a number; `call` runs it with its arguments in
+//! `args`, and it leaves its results on the stack with `give`.
+
+import std::*;
+import game::*;
+import state::*;
+import text;
+import tables;
+import numbers;
+
+const F_PRINT: int = 1;
+const F_TYPE: int = 2;
+const F_TOSTRING: int = 3;
+const F_TONUMBER: int = 4;
+const F_PAIRS: int = 5;
+const F_IPAIRS: int = 6;
+const F_NEXT: int = 7;
+const F_SELECT: int = 8;
+const F_ERROR: int = 9;
+const F_ASSERT: int = 10;
+const F_PAIRS_STEP: int = 11;
+const F_IPAIRS_STEP: int = 12;
+const F_MATH_FLOOR: int = 20;
+const F_MATH_CEIL: int = 21;
+const F_MATH_ABS: int = 22;
+const F_MATH_MAX: int = 23;
+const F_MATH_MIN: int = 24;
+const F_MATH_SQRT: int = 25;
+const F_MATH_SIN: int = 26;
+const F_MATH_COS: int = 27;
+const F_MATH_RANDOM: int = 28;
+const F_MATH_TOINTEGER: int = 29;
+const F_TABLE_INSERT: int = 40;
+const F_TABLE_REMOVE: int = 41;
+const F_TABLE_CONCAT: int = 42;
+const F_TABLE_UNPACK: int = 43;
+const F_STRING_LEN: int = 50;
+const F_STRING_SUB: int = 51;
+const F_STRING_UPPER: int = 52;
+const F_STRING_LOWER: int = 53;
+const F_STRING_REP: int = 54;
+const F_STRING_REVERSE: int = 55;
+const F_STRING_BYTE: int = 56;
+const F_STRING_CHAR: int = 57;
+const F_STRING_FORMAT: int = 58;
+const F_STRING_FIND: int = 59;
+const F_MC_COMMAND: int = 70;
+
+/// The table that methods of strings come from: `("x"):upper()`.
+pub const STRING_TABLE: int = 0;
+
+/// Globals every program starts with, and their values, in the same order.
+pub const GLOBAL_NAMES: list<GlobalName> = [
+    GlobalName { n: "print", x: 0 },
+    GlobalName { n: "type", x: 1 },
+    GlobalName { n: "tostring", x: 2 },
+    GlobalName { n: "tonumber", x: 3 },
+    GlobalName { n: "pairs", x: 4 },
+    GlobalName { n: "ipairs", x: 5 },
+    GlobalName { n: "next", x: 6 },
+    GlobalName { n: "select", x: 7 },
+    GlobalName { n: "error", x: 8 },
+    GlobalName { n: "assert", x: 9 },
+    GlobalName { n: "string", x: 10 },
+    GlobalName { n: "math", x: 11 },
+    GlobalName { n: "table", x: 12 },
+    GlobalName { n: "mc", x: 13 },
+    GlobalName { n: "unpack", x: 14 },
+];
+const GLOBAL_VALUES: list<Val> = [
+    Val { t: 7, i: 1, s: "" },
+    Val { t: 7, i: 2, s: "" },
+    Val { t: 7, i: 3, s: "" },
+    Val { t: 7, i: 4, s: "" },
+    Val { t: 7, i: 5, s: "" },
+    Val { t: 7, i: 6, s: "" },
+    Val { t: 7, i: 7, s: "" },
+    Val { t: 7, i: 8, s: "" },
+    Val { t: 7, i: 9, s: "" },
+    Val { t: 7, i: 10, s: "" },
+    Val { t: 5, i: 0, s: "" },
+    Val { t: 5, i: 1, s: "" },
+    Val { t: 5, i: 2, s: "" },
+    Val { t: 5, i: 3, s: "" },
+    Val { t: 7, i: 43, s: "" },
+];
+
+const LIBRARY: list<Table> = [
+    Table { a: [], e: [
+        Entry { k: Val { t: 4, i: 0, s: "len" }, v: Val { t: 7, i: 50, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "sub" }, v: Val { t: 7, i: 51, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "upper" }, v: Val { t: 7, i: 52, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "lower" }, v: Val { t: 7, i: 53, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "rep" }, v: Val { t: 7, i: 54, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "reverse" }, v: Val { t: 7, i: 55, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "byte" }, v: Val { t: 7, i: 56, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "char" }, v: Val { t: 7, i: 57, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "format" }, v: Val { t: 7, i: 58, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "find" }, v: Val { t: 7, i: 59, s: "" } },
+    ] },
+    Table { a: [], e: [
+        Entry { k: Val { t: 4, i: 0, s: "floor" }, v: Val { t: 7, i: 20, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "ceil" }, v: Val { t: 7, i: 21, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "abs" }, v: Val { t: 7, i: 22, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "max" }, v: Val { t: 7, i: 23, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "min" }, v: Val { t: 7, i: 24, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "sqrt" }, v: Val { t: 7, i: 25, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "sin" }, v: Val { t: 7, i: 26, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "cos" }, v: Val { t: 7, i: 27, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "random" }, v: Val { t: 7, i: 28, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "tointeger" }, v: Val { t: 7, i: 29, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "maxinteger" }, v: Val { t: 2, i: 2147483647, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "mininteger" }, v: Val { t: 2, i: -2147483648, s: "" } },
+    ] },
+    Table { a: [], e: [
+        Entry { k: Val { t: 4, i: 0, s: "insert" }, v: Val { t: 7, i: 40, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "remove" }, v: Val { t: 7, i: 41, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "concat" }, v: Val { t: 7, i: 42, s: "" } },
+        Entry { k: Val { t: 4, i: 0, s: "unpack" }, v: Val { t: 7, i: 43, s: "" } },
+    ] },
+    Table { a: [], e: [
+        Entry { k: Val { t: 4, i: 0, s: "command" }, v: Val { t: 7, i: 70, s: "" } },
+    ] },
+];
+
+/// A `pairs` loop: the table, the last list index given, and the other keys still to come.
+struct Walk {
+    id: int,
+    n: int,
+    ks: list<Val>,
+}
+
+global walks: list<Walk> = [];
+global walk: Walk = Walk { id: 0, n: 0, ks: [] };
+/// The number of arguments of the current call.
+global argc: int = 0;
+global made: str = "";
+
+pub fn begin() {
+    heap = LIBRARY;
+    gvals = GLOBAL_VALUES;
+    walks = [];
+    run_command("data modify storage lua:globals state__heap[1].e append value {k:{t:4,i:0,s:\"pi\"},v:{t:3,i:0,s:3.1415927f}}");
+}
+
+// --- helpers ------------------------------------------------------------------------------------
+
+fn give(v: Val) {
+    stk.push(v);
+    nres += 1;
+}
+
+fn give_int(n: int) {
+    vi.i = n;
+    give(vi);
+}
+
+fn give_str(s: str) {
+    vs.s = s;
+    give(vs);
+}
+
+fn give_bool(b: bool) {
+    if b { give(TRUE_V); } else { give(FALSE_V); }
+}
+
+/// `x` = argument `n`, counting from 0; nil when there are fewer.
+fn arg(n: int) {
+    x = NIL;
+    if n < argc { x = args[n]; }
+}
+
+fn bad(n: int, wanted: str) {
+    fail(f"line {cur.l}: bad argument #{n + 1} to '{cur.k.s}' ({wanted} expected, got {text::type_name(x.t)})");
+}
+
+fn int_arg(n: int) -> int {
+    arg(n);
+    if x.t == T_INT { return x.i; }
+    if x.t == T_FLOAT { return numbers::floor_of(x); }
+    bad(n, "number");
+    return 0;
+}
+
+fn int_arg_or(n: int, default: int) -> int {
+    if n >= argc { return default; }
+    return int_arg(n);
+}
+
+fn str_arg(n: int) -> str {
+    arg(n);
+    if x.t == T_STR { return x.s; }
+    if x.t == T_INT || x.t == T_FLOAT { return text::to_text(x); }
+    bad(n, "string");
+    return "";
+}
+
+/// Load a number argument into `x`.
+fn number_arg(n: int) -> bool {
+    arg(n);
+    if x.t == T_INT || x.t == T_FLOAT { return true; }
+    bad(n, "number");
+    return false;
+}
+
+fn table_arg(n: int) -> int {
+    arg(n);
+    if x.t == T_TABLE { return x.i; }
+    bad(n, "table");
+    return -1;
+}
+
+// --- dispatch -----------------------------------------------------------------------------------
+
+/// Call native function `id`; its `n` arguments are in `args`.
+pub fn call(id: int, n: int) {
+    argc = n;
+    if id <= F_IPAIRS_STEP {
+        if id == F_PRINT { lua_print(); return; }
+        if id == F_PAIRS_STEP { pairs_step(); return; }
+        if id == F_IPAIRS_STEP { ipairs_step(); return; }
+        if id == F_TYPE {
+            if n == 0 { fail(f"line {cur.l}: bad argument #1 to 'type' (value expected)"); return; }
+            arg(0);
+            give_str(text::type_name(x.t));
+            return;
+        }
+        if id == F_TOSTRING { arg(0); give_str(text::to_text(x)); return; }
+        if id == F_TONUMBER { lua_tonumber(); return; }
+        if id == F_PAIRS { lua_pairs(); return; }
+        if id == F_IPAIRS {
+            if table_arg(0) < 0 { return; }
+            give(Val { t: T_NATIVE, i: F_IPAIRS_STEP, s: "" });
+            give(x);
+            give_int(0);
+            return;
+        }
+        if id == F_NEXT { lua_next(); return; }
+        if id == F_SELECT { lua_select(); return; }
+        if id == F_ERROR { arg(0); fail(f"line {cur.l}: {text::to_text(x)}"); return; }
+        lua_assert();
+        return;
+    }
+    if id < F_TABLE_INSERT { math_call(id); return; }
+    if id < F_STRING_LEN {
+        if id == F_TABLE_INSERT { table_insert(); return; }
+        if id == F_TABLE_REMOVE { table_remove(); return; }
+        if id == F_TABLE_CONCAT { table_concat(); return; }
+        table_unpack();
+        return;
+    }
+    if id < F_MC_COMMAND { string_call(id); return; }
+    mc_command();
+}
+
+// --- basics -------------------------------------------------------------------------------------
+
+fn lua_print() {
+    if argc == 1 {
+        text::show(text::to_text(args[0]));
+        return;
+    }
+    let mut line = "";
+    for i in 0..argc {
+        if i > 0 { line = line + "\t"; }
+        line = line + text::to_text(args[i]);
+    }
+    text::show(line);
+}
+
+fn lua_tonumber() {
+    arg(0);
+    if argc > 1 { fail(f"line {cur.l}: tonumber with a base is not supported"); return; }
+    if x.t == T_INT || x.t == T_FLOAT { give(x); return; }
+    if x.t == T_STR {
+        if text::to_number(x.s) { give(x); return; }
+    }
+    give(NIL);
+}
+
+fn lua_pairs() {
+    let id = table_arg(0);
+    if id < 0 { return; }
+    let place = walks.len();
+    walks.push(Walk { id: id, n: 0, ks: [] });
+    run_command(f"data modify storage lua:globals library__walks[-1].ks append from storage lua:globals state__heap[{id}].e[].k");
+    give(Val { t: T_NATIVE, i: F_PAIRS_STEP, s: "" });
+    give(Val { t: T_BOX, i: place, s: "" });
+    give(NIL);
+}
+
+/// The next pair of a `pairs` loop. The other keys were copied when the loop began, so the
+/// program may change or remove entries while it runs.
+fn pairs_step() {
+    arg(0);
+    let place = x.i;
+    let id = walks[place].id;
+    let mut n = walks[place].n;
+    if n >= 0 {
+        let size = tables::length(id);
+        while n < size {
+            x = heap[id].a[n];
+            n += 1;
+            if x.t != T_NIL {
+                walks[place].n = n;
+                give_int(n);
+                give(x);
+                return;
+            }
+        }
+        walks[place].n = -1;
+    }
+    walk = walks[place];
+    while walk.ks.len() > 0 {
+        y = walk.ks[0];
+        run_command("data remove storage lua:globals library__walk.ks[0]");
+        tables::get(id);
+        if x.t != T_NIL {
+            walk.n = -1;
+            walks[place] = walk;
+            give(y);
+            give(x);
+            return;
+        }
+    }
+    if place == walks.len() - 1 { run_command("data remove storage lua:globals library__walks[-1]"); }
+    give(NIL);
+}
+
+fn ipairs_step() {
+    arg(1);
+    let i = x.i + 1;
+    arg(0);
+    let id = x.i;
+    vi.i = i;
+    y = vi;
+    tables::get(id);
+    if x.t == T_NIL { give(NIL); return; }
+    give_int(i);
+    give(x);
+}
+
+fn lua_next() {
+    let id = table_arg(0);
+    if id < 0 { return; }
+    arg(1);
+    let key = x;
+    let size = tables::length(id);
+    let mut i = 0;
+    let mut at_list = key.t == T_NIL;
+    if key.t == T_INT {
+        if key.i >= 1 && key.i <= size { at_list = true; i = key.i; }
+    }
+    let mut j = 0;
+    let count = heap[id].e.len();
+    if at_list {
+        while i < size {
+            x = heap[id].a[i];
+            i += 1;
+            if x.t != T_NIL { give_int(i); give(x); return; }
+        }
+    } else {
+        let mut searching = true;
+        while searching && j < count {
+            searching = heap[id].e[j].k != key;
+            j += 1;
+        }
+    }
+    if j < count {
+        give(heap[id].e[j].k);
+        give(heap[id].e[j].v);
+        return;
+    }
+    give(NIL);
+}
+
+fn lua_select() {
+    arg(0);
+    if x.t == T_STR {
+        if x.s == "#" { give_int(argc - 1); return; }
+    }
+    let mut first = int_arg(0);
+    if first < 0 { first = argc + first; }
+    if first < 1 { fail(f"line {cur.l}: bad argument #1 to 'select' (index out of range)"); return; }
+    for i in first..argc { give(args[i]); }
+}
+
+fn lua_assert() {
+    arg(0);
+    if x.t == T_NIL || (x.t == T_BOOL && x.i == 0) {
+        arg(1);
+        if x.t == T_NIL { fail(f"line {cur.l}: assertion failed!"); return; }
+        fail(f"line {cur.l}: {text::to_text(x)}");
+        return;
+    }
+    for v in args { give(v); }
+}
+
+// --- math ---------------------------------------------------------------------------------------
+
+fn math_call(id: int) {
+    if id == F_MATH_RANDOM { math_random(); return; }
+    if !number_arg(0) { return; }
+    if id == F_MATH_FLOOR { give_int(numbers::floor_of(x)); return; }
+    if id == F_MATH_CEIL {
+        if x.t == T_FLOAT { x.i = 0 - run_command("data get storage lua:globals state__x.s -1").unwrap_or(0); }
+        give_int(x.i);
+        return;
+    }
+    if id == F_MATH_ABS {
+        let value = x;
+        vi.i = 0;
+        y = vi;
+        if numbers::compare(K_LT) {
+            y = value;
+            x = vi;
+            numbers::arith(K_MINUS);
+        }
+        give(x);
+        return;
+    }
+    if id == F_MATH_MAX || id == F_MATH_MIN {
+        let mut best = x;
+        for i in 1..argc {
+            if !number_arg(i) { return; }
+            y = best;
+            let mut better = false;
+            if id == F_MATH_MAX { better = numbers::compare(K_GT); } else { better = numbers::compare(K_LT); }
+            if better { best = args[i]; }
+        }
+        give(best);
+        return;
+    }
+    if id == F_MATH_TOINTEGER {
+        if x.t == T_INT { give(x); return; }
+        let whole = numbers::floor_of(x);
+        vi.i = whole;
+        y = vi;
+        if numbers::compare(K_EQ) { give_int(whole); } else { give(NIL); }
+        return;
+    }
+    if id == F_MATH_SQRT { numbers::float_function(x, 1); }
+    if id == F_MATH_SIN { numbers::float_function(x, 2); }
+    if id == F_MATH_COS { numbers::float_function(x, 3); }
+    give(x);
+}
+
+fn math_random() {
+    if argc == 0 {
+        // 24 bits is all a 32-bit float can hold
+        vi.i = run_command("random value 0..16777215").unwrap_or(0);
+        x = vi;
+        vi.i = 16777216;
+        y = vi;
+        numbers::arith(K_SLASH);
+        give(x);
+        return;
+    }
+    let mut low = 1;
+    let mut high = int_arg(0);
+    if argc > 1 { low = high; high = int_arg(1); }
+    if low > high { fail(f"line {cur.l}: bad argument to 'random' (interval is empty)"); return; }
+    if low == high { give_int(low); return; }
+    let r = run_command(f"random value {low}..{high}");
+    if r.is_err() { fail(f"line {cur.l}: bad argument to 'random' (interval too large)"); return; }
+    give_int(r.unwrap_or(0));
+}
+
+// --- table --------------------------------------------------------------------------------------
+
+fn table_insert() {
+    let id = table_arg(0);
+    if id < 0 { return; }
+    let size = tables::length(id);
+    if argc == 2 {
+        arg(1);
+        z = x;
+        vi.i = size + 1;
+        y = vi;
+        tables::set(id);
+        return;
+    }
+    let place = int_arg(1);
+    if place < 1 || place > size + 1 { fail(f"line {cur.l}: bad argument #2 to 'insert' (position out of bounds)"); return; }
+    arg(2);
+    z = x;
+    run_command(f"data modify storage lua:globals state__heap[{id}].a insert {place - 1} from storage lua:globals state__z");
+}
+
+fn table_remove() {
+    let id = table_arg(0);
+    if id < 0 { return; }
+    let size = tables::length(id);
+    let place = int_arg_or(1, size);
+    if size == 0 { give(NIL); return; }
+    if place < 1 || place > size { fail(f"line {cur.l}: bad argument #2 to 'remove' (position out of bounds)"); return; }
+    give(heap[id].a[place - 1]);
+    run_command(f"data remove storage lua:globals state__heap[{id}].a[{place - 1}]");
+}
+
+fn table_concat() {
+    let id = table_arg(0);
+    if id < 0 { return; }
+    let mut separator = "";
+    if argc > 1 { separator = str_arg(1); }
+    let first = int_arg_or(2, 1);
+    let last = int_arg_or(3, tables::length(id));
+    let mut whole = "";
+    for i in first..=last {
+        vi.i = i;
+        y = vi;
+        tables::get(id);
+        if x.t < T_INT || x.t > T_STR { fail(f"line {cur.l}: invalid value (at index {i}) in table for 'concat'"); return; }
+        if i > first { whole = whole + separator; }
+        whole = whole + text::to_text(x);
+        spent += 2;
+    }
+    give_str(whole);
+}
+
+fn table_unpack() {
+    let id = table_arg(0);
+    if id < 0 { return; }
+    if argc == 1 {
+        nres = tables::length(id);
+        run_command(f"data modify storage lua:globals state__stk append from storage lua:globals state__heap[{id}].a[]");
+        return;
+    }
+    let first = int_arg(1);
+    let last = int_arg_or(2, tables::length(id));
+    for i in first..=last {
+        vi.i = i;
+        y = vi;
+        tables::get(id);
+        give(x);
+    }
+}
+
+// --- string -------------------------------------------------------------------------------------
+
+fn string_call(id: int) {
+    if id == F_STRING_CHAR {
+        let mut built = "";
+        for i in 0..argc {
+            let code_point = int_arg(i);
+            if code_point == 34 || code_point == 92 { has_quotes = true; }
+            built = built + text::char_of(code_point);
+        }
+        give_str(built);
+        return;
+    }
+    let s = str_arg(0);
+    if running == 0 { return; }
+    let size = s.len();
+    if id == F_STRING_LEN { give_int(size); return; }
+    if id == F_STRING_SUB {
+        let mut first = int_arg_or(1, 1);
+        let mut last = int_arg_or(2, -1);
+        if first < 0 { first = size + first + 1; }
+        if last < 0 { last = size + last + 1; }
+        if first < 1 { first = 1; }
+        if last > size { last = size; }
+        give_str(text::slice(s, first - 1, last));
+        return;
+    }
+    if id == F_STRING_REP {
+        let times = int_arg(1);
+        let mut separator = "";
+        if argc > 2 { separator = str_arg(2); }
+        let mut built = "";
+        for i in 0..times {
+            if i > 0 { built = built + separator; }
+            built = built + s;
+            spent += 1;
+        }
+        give_str(built);
+        return;
+    }
+    if id == F_STRING_BYTE {
+        let mut first = int_arg_or(1, 1);
+        if first < 0 { first = size + first + 1; }
+        let mut last = int_arg_or(2, first);
+        if last < 0 { last = size + last + 1; }
+        if first < 1 { first = 1; }
+        if last > size { last = size; }
+        for i in first..=last { give_int(text::code_of(text::slice(s, i - 1, i))); }
+        return;
+    }
+    if id == F_STRING_FORMAT { string_format(s, size); return; }
+    if id == F_STRING_FIND {
+        let wanted = str_arg(1);
+        let width = wanted.len();
+        let mut first = int_arg_or(2, 1);
+        if first < 0 { first = size + first + 1; }
+        if first < 1 { first = 1; }
+        while first + width - 1 <= size {
+            if text::slice(s, first - 1, first - 1 + width) == wanted {
+                give_int(first);
+                give_int(first + width - 1);
+                return;
+            }
+            first += 1;
+        }
+        give(NIL);
+        return;
+    }
+    // reverse, upper, lower: character by character
+    let mut built = "";
+    for i in 0..size {
+        let mut c = text::slice(s, i, i + 1);
+        if id == F_STRING_REVERSE {
+            built = c + built;
+        } else {
+            let code_point = text::code_of(c);
+            if id == F_STRING_UPPER && code_point >= 97 && code_point <= 122 { c = text::char_of(code_point - 32); }
+            if id == F_STRING_LOWER && code_point >= 65 && code_point <= 90 { c = text::char_of(code_point + 32); }
+            built = built + c;
+        }
+    }
+    give_str(built);
+}
+
+/// `%d %i %s %f %.Nf %%`
+fn string_format(s: str, size: int) {
+    let mut built = "";
+    let mut next_arg = 1;
+    let mut i = 0;
+    let mut start_at = 0;
+    while i < size {
+        if text::slice(s, i, i + 1) == "%" {
+            built = built + text::slice(s, start_at, i);
+            i += 1;
+            let mut c = text::slice(s, i, i + 1);
+            let mut decimals = 6;
+            if c == "." {
+                decimals = text::code_of(text::slice(s, i + 1, i + 2)) - 48;
+                i += 2;
+                c = text::slice(s, i, i + 1);
+            }
+            if c == "%" {
+                built = built + "%";
+            } else {
+                arg(next_arg);
+                if next_arg >= argc { fail(f"line {cur.l}: bad argument #{next_arg + 1} to 'format' (no value)"); return; }
+                if c == "s" {
+                    built = built + text::to_text(x);
+                } else if c == "d" || c == "i" {
+                    built = built + f"{int_arg(next_arg)}";
+                } else if c == "f" && decimals >= 0 && decimals <= 9 {
+                    if !number_arg(next_arg) { return; }
+                    built = built + fixed(decimals);
+                } else {
+                    fail(f"line {cur.l}: format supports only %d %i %s %f %.Nf and %%");
+                    return;
+                }
+                next_arg += 1;
+            }
+            start_at = i + 1;
+        }
+        i += 1;
+    }
+    give_str(built + text::slice(s, start_at, size));
+}
+
+/// The number in `x` with a fixed number of decimals.
+fn fixed(decimals: int) -> str {
+    let mut sign = "";
+    let value = x;
+    vi.i = 0;
+    y = vi;
+    if numbers::compare(K_LT) {
+        sign = "-";
+        y = value;
+        x = vi;
+        numbers::arith(K_MINUS);
+    } else {
+        x = value;
+    }
+    let mut whole = numbers::floor_of(x);
+    vi.i = whole;
+    y = vi;
+    numbers::arith(K_MINUS);
+    let mut scale = 1;
+    for _i in 0..decimals { scale = scale * 10; }
+    // in halves, to round to the nearest and an exact tie to the even digit, like C
+    vi.i = scale;
+    y = vi;
+    numbers::arith(K_STAR);
+    let mut fraction = numbers::floor_of(x);
+    vi.i = fraction;
+    y = vi;
+    numbers::arith(K_MINUS);
+    y = Val { t: T_INT, i: 2, s: "" };
+    numbers::arith(K_STAR);
+    y = Val { t: T_INT, i: 1, s: "" };
+    let tie = numbers::compare(K_EQ);
+    let above = numbers::compare(K_GT);
+    if above || (tie && fraction % 2 == 1) { fraction += 1; }
+    if fraction >= scale { fraction -= scale; whole += 1; }
+    if decimals == 0 { return f"{sign}{whole}"; }
+    let mut digits = f"{fraction}";
+    while digits.len() < decimals { digits = "0" + digits; }
+    return f"{sign}{whole}.{digits}";
+}
+
+// --- minecraft ----------------------------------------------------------------------------------
+
+/// Run a command as the player who opened the editor, where they stand, or as the server when
+/// there is none. Gives whether it worked and its result.
+fn mc_command() {
+    let mut command = str_arg(0);
+    if running == 0 { return; }
+    if text::slice(command, 0, 1) == "/" { command = text::slice(command, 1, command.len()); }
+    if exists(@a[tag=lua.runner]) { command = "execute as @a[tag=lua.runner,limit=1] at @s run " + command; }
+    if has_quotes { command = text::escaped(command, 0); }
+    let r = run_command(command);
+    give_bool(r.is_ok());
+    if let Ok(n) = r { give_int(n); } else { give(NIL); }
+}

@@ -1,0 +1,128 @@
+//! Tables. They live in `heap` and values hold their index, so two variables can share one.
+//!
+//! Keys 1..n are in the list `a`; every other key is an entry in `e`, found with a compound filter
+//! (`e[{k:{..}}]`), which the game searches natively. Writing through such a filter adds the entry
+//! when there is none.
+
+import std::*;
+import game::*;
+import state::*;
+
+/// The filter that finds the key `y`, for keys that are not strings. (A string key has to be pasted
+/// straight into the command: its quotes would break it on the way through here.)
+fn key_filter() -> str {
+    if y.t == T_FLOAT { return f"{{k:{{t:3,i:0,s:{y.s}f}}}}"; }
+    return f"{{k:{{t:{y.t},i:{y.i},s:''}}}}";
+}
+
+/// A float key with a whole value is the same key as the int.
+fn normalize_key() {
+    if y.t == T_FLOAT {
+        let whole = run_command("data get storage lua:globals state__y.s");
+        let above = run_command("data get storage lua:globals state__y.s -1");
+        let n = whole.unwrap_or(0);
+        if above.unwrap_or(1) == 0 - n {
+            vi.i = n;
+            y = vi;
+        }
+    }
+}
+
+/// `x = heap[id][y]`
+pub fn get(id: int) {
+    x = NIL;
+    if y.t != T_STR {
+        if y.t == T_FLOAT { normalize_key(); }
+        if y.t == T_INT {
+            let at_index = y.i;
+            if at_index >= 1 { x = heap[id].a[at_index - 1]; }
+            if x.t != T_NIL { return; }
+        }
+        if y.t == T_NIL { return; }
+        run_command(f"data modify storage lua:globals state__x set from storage lua:globals state__heap[{id}].e[{key_filter()}].v");
+        return;
+    }
+    run_command(f"data modify storage lua:globals state__x set from storage lua:globals state__heap[{id}].e[{{k:{{t:4,i:0,s:\"{y.s}\"}}}}].v");
+}
+
+/// `heap[id][y] = z`
+pub fn set(id: int) {
+    if y.t != T_STR {
+        if y.t == T_FLOAT { normalize_key(); }
+        if y.t == T_INT {
+            let at_index = y.i;
+            if at_index >= 1 {
+                let size = heap[id].a.len();
+                if at_index <= size {
+                    heap[id].a[at_index - 1] = z;
+                    if at_index == size && z.t == T_NIL { trim(id); }
+                    return;
+                }
+                if at_index == size + 1 {
+                    if z.t == T_NIL { return; }
+                    append(id);
+                    if heap[id].e.len() > 0 { migrate(id, size + 2); }
+                    return;
+                }
+            }
+        }
+        if y.t == T_NIL { fail(f"line {cur.l}: table index is nil"); return; }
+    }
+    if y.t == T_STR {
+        if z.t == T_NIL {
+            run_command(f"data remove storage lua:globals state__heap[{id}].e[{{k:{{t:4,i:0,s:\"{y.s}\"}}}}]");
+            return;
+        }
+        run_command(f"data modify storage lua:globals state__heap[{id}].e[{{k:{{t:4,i:0,s:\"{y.s}\"}}}}].v set from storage lua:globals state__z");
+        return;
+    }
+    if z.t == T_NIL {
+        run_command(f"data remove storage lua:globals state__heap[{id}].e[{key_filter()}]");
+        return;
+    }
+    run_command(f"data modify storage lua:globals state__heap[{id}].e[{key_filter()}].v set from storage lua:globals state__z");
+}
+
+/// Add `z` at the end of the list part.
+pub fn append(id: int) {
+    run_command(f"data modify storage lua:globals state__heap[{id}].a append from storage lua:globals state__z");
+}
+
+/// Remove the nils at the end of the list part.
+fn trim(id: int) {
+    let mut size = heap[id].a.len();
+    while size > 0 {
+        if heap[id].a[size - 1].t == T_NIL {
+            run_command(f"data remove storage lua:globals state__heap[{id}].a[-1]");
+            size -= 1;
+        } else {
+            size = 0;
+        }
+    }
+}
+
+/// The list part grew: move the keys that now follow it out of the entries.
+fn migrate(id: int, first: int) {
+    let mut key = first;
+    let mut more = true;
+    while more {
+        z = NIL;
+        run_command(f"data modify storage lua:globals state__z set from storage lua:globals state__heap[{id}].e[{{k:{{t:2,i:{key},s:\"\"}}}}].v");
+        more = z.t != T_NIL;
+        if more {
+            append(id);
+            run_command(f"data remove storage lua:globals state__heap[{id}].e[{{k:{{t:2,i:{key},s:\"\"}}}}]");
+            key += 1;
+        }
+    }
+}
+
+/// A new empty table; returns its index.
+pub fn create() -> int {
+    heap.push(Table { a: [], e: [] });
+    return heap.len() - 1;
+}
+
+pub fn length(id: int) -> int {
+    return heap[id].a.len();
+}

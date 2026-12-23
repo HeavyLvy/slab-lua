@@ -1,0 +1,63 @@
+//! The text box, and the program in it. The program is kept in the world, so it is still there after
+//! closing the box, `/reload` or leaving the game.
+
+import std::*;
+import game::*;
+import state::{src};
+import text;
+import runner;
+
+/// What a button of the text box asks for. The client writes it here with `/data`, and the next
+/// tick takes it. Every button hands over the text, so nothing typed is lost.
+struct Request {
+    what: int,
+    code: str,
+}
+
+const SAVE: int = 1;
+const RUN: int = 2;
+const STOP: int = 3;
+
+global request: Request = Request { what: 0, code: "" };
+/// The program in the text box.
+global draft: str = "";
+/// The same, escaped to be put back in the box. Made when saving, so that opening is quick.
+global shown: str = "";
+/// Kept apart from the `(code)` it goes in front of, because slab does not allow a macro
+/// placeholder in a command.
+global dollar: str = "$";
+
+/// Do what a button asked for. Called every tick.
+pub fn check_request() {
+    // `> 0` and not `== 0`: after `_uninstall` there is no scoreboard, and every test is false
+    let what = request.what;
+    if what > 0 { answer(what); }
+}
+
+fn answer(what: int) {
+    request.what = 0;
+    save(request.code);
+    if what == RUN { run_draft(); }
+    if what == STOP { runner::stop(); }
+    if what == SAVE { run_command("title @a[tag=lua.runner] actionbar \"Lua saved\""); }
+}
+
+pub fn save(program: str) {
+    if program == draft { return; }
+    draft = program;
+    shown = text::escaped(draft, 2);
+}
+
+pub fn run_draft() {
+    src = draft;
+    runner::launch();
+}
+
+/// Open the text box for the player running this. `mc.command` then acts as that player.
+pub fn open() {
+    run_command("tag @a remove lua.runner");
+    run_command("tag @s add lua.runner");
+    let status = text::escaped(runner::status(), 2);
+    // `exit_action` is also what Escape does
+    run_command(f"dialog show @s {{type:\"minecraft:multi_action\",title:\"Lua\",pause:false,body:{{type:\"minecraft:plain_message\",contents:\"{status}\",width:400}},inputs:[{{type:\"minecraft:text\",key:\"code\",label:\"Program\",label_visible:false,width:400,max_length:16000,initial:\"{shown}\",multiline:{{height:180}}}}],columns:2,actions:[{{label:\"Run\",action:{{type:\"minecraft:dynamic/run_command\",template:\"data modify storage lua:globals textbox__request set value {{what:2,code:\\\"{dollar}(code)\\\"}}\"}}}},{{label:\"Stop\",action:{{type:\"minecraft:dynamic/run_command\",template:\"data modify storage lua:globals textbox__request set value {{what:3,code:\\\"{dollar}(code)\\\"}}\"}}}}],exit_action:{{label:\"Save and close\",action:{{type:\"minecraft:dynamic/run_command\",template:\"data modify storage lua:globals textbox__request set value {{what:1,code:\\\"{dollar}(code)\\\"}}\"}}}}}}");
+}

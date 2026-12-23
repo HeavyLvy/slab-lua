@@ -1,0 +1,106 @@
+//! Compiles and runs the program in `src`.
+
+import std::*;
+import game::*;
+import state::*;
+import library;
+import text;
+import lexer;
+import parser;
+import vm;
+
+/// Ticks since the program started, compiling included.
+global ticks_used: int = 0;
+global compiling: bool = false;
+
+/// Start the program, replacing one that is still running.
+pub fn launch() {
+    err = "";
+    out = [];
+    has_quotes = false;
+    running = 1;
+    ticks_used = 0;
+    compiling = true;
+    start run_program();
+}
+
+pub fn stop() {
+    if running == 1 { fail("stopped"); }
+}
+
+/// What the program is doing, or how the last one ended.
+pub fn status() -> str {
+    let time = f"{ticks_used / 20}.{ticks_used % 20 / 2} s";
+    if running == 1 {
+        if compiling { return f"Compiling ({time})"; }
+        return f"Running for {time}, now on line {cur.l}";
+    }
+    if ticks_used == 0 { return "Not running"; }
+    if err != "" { return f"Not running. Last run ended after {time}: {err}"; }
+    return f"Not running. Last run finished after {time}";
+}
+
+/// slab charges a loop of a task for the most expensive way through it, which for an interpreter is
+/// hundreds of times the usual one. So the task budget (`Slab.toml`) is set to allow one trip per
+/// tick, and each trip is a slice that counts its own work.
+task fn run_program() {
+    lexer::begin();
+    let mut more = true;
+    while more { more = lex_slice(); }
+    if running == 1 {
+        gnames = library::GLOBAL_NAMES;
+        parser::begin();
+        more = true;
+        while more { more = parse_slice(); }
+        more = true;
+        while more { more = link_slice(); }
+    }
+    if running == 1 {
+        compiling = false;
+        vm::begin();
+        while running == 1 { run_slice(); }
+    }
+    if err != "" { text::show_error(); }
+}
+
+fn lex_slice() -> bool {
+    let mut more = true;
+    spent = 0;
+    ticks_used += 1;
+    while more && spent < speed {
+        more = lexer::lex_token();
+        spent += 5;
+    }
+    return more;
+}
+
+fn parse_slice() -> bool {
+    let mut more = true;
+    spent = 0;
+    ticks_used += 1;
+    while more && spent < speed {
+        more = parser::step();
+        spent += 2;
+    }
+    return more;
+}
+
+fn link_slice() -> bool {
+    let mut more = true;
+    spent = 0;
+    ticks_used += 1;
+    while more && spent < speed {
+        more = parser::link_step();
+        spent += 1;
+    }
+    return more;
+}
+
+fn run_slice() {
+    spent = 0;
+    ticks_used += 1;
+    while running == 1 && spent < speed {
+        vm::step();
+        spent += 1;
+    }
+}

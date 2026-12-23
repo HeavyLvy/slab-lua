@@ -1,0 +1,1085 @@
+//! Tokens to instructions, in one pass.
+//!
+//! A normal recursive parser cannot stop halfway and go on in the next tick, so the recursion is
+//! written out: `work` is a stack of things still to do (the `S_` states), and `step` does the top
+//! one. A state that needs a part parsed first pushes what comes after it, then the part.
+
+import std::*;
+import game::*;
+import state::*;
+import ops::*;
+import text;
+
+struct Work {
+    s: int,
+    a: int,
+    b: int,
+    c: int,
+    d: int,
+}
+
+/// A visible local variable: name, number, the function (proto) it is in, whether a parameter.
+struct Var {
+    n: str,
+    x: int,
+    f: int,
+    p: int,
+}
+
+/// Upvalue `x` of function `f` is variable `v`.
+struct Upv {
+    f: int,
+    v: int,
+    x: int,
+}
+
+const S_STATS: int = 1;
+const S_CLOSE: int = 2;
+const S_EXPR: int = 3;
+const S_BIN: int = 4;
+const S_EMIT: int = 5;
+const S_SUFFIX: int = 6;
+const S_ELNEXT: int = 7;
+const S_ARGS: int = 8;
+const S_EXPRSTAT: int = 9;
+const S_ASSIGN: int = 10;
+const S_IDXEND: int = 11;
+const S_PRIMARY: int = 12;
+const S_PAREN: int = 13;
+const S_UN: int = 14;
+const S_PATCH: int = 15;
+const S_CALL1: int = 16;
+const S_TABLE: int = 17;
+const S_TC: int = 18;
+const S_TCSEP: int = 19;
+const S_TCKEY: int = 20;
+const S_TCKV: int = 21;
+const S_TCITEM: int = 22;
+const S_FEND: int = 23;
+const S_LOCAL: int = 24;
+const S_LFEND: int = 25;
+const S_FSTAT: int = 26;
+const S_RET: int = 27;
+const S_IFTHEN: int = 28;
+const S_IFNEXT: int = 29;
+const S_IFEND: int = 30;
+const S_WHILEDO: int = 31;
+const S_WHILEEND: int = 32;
+const S_UNTIL: int = 33;
+const S_UNTILEND: int = 34;
+const S_FORA: int = 35;
+const S_FORB: int = 36;
+const S_FORC: int = 37;
+const S_FOREND: int = 38;
+const S_GFOR: int = 39;
+const S_GFEND: int = 40;
+const S_MAINEND: int = 41;
+
+const E_OTHER: int = 0;
+const E_OPEN: int = 1;                         // a call or `...`: may give several values
+const E_PLACE: int = 2;                        // can be assigned to
+
+const NO_VAR: Var = Var { n: "", x: -1, f: -1, p: 0 };
+
+global work: list<Work> = [];
+global todo: Work = Work { s: 0, a: 0, b: 0, c: 0, d: 0 };
+
+global tok: Tok = Tok { k: 0, l: 0, v: Val { t: 0, i: 0, s: "" } };
+global tk: int = 0;                            // kind of `tok`
+global tl: int = 1;                            // line of `tok`
+global done_line: int = 1;                     // line of the token before it
+
+global cn: int = 0;                            // code.len()
+global label: int = -1;                        // the last place something jumps to
+global it: Ins = Ins { o: 0, a: 0, b: 0, l: 0, k: Val { t: 0, i: 0, s: "" } };
+global kv: Val = Val { t: 0, i: 0, s: "" };    // constant for the next `emit`
+global kind: int = 0;                          // E_ of the expression just parsed
+global el_n: int = 0;                          // length of the expression list just parsed
+global el_open: bool = false;                  // whether its last value is E_OPEN
+
+global vars: list<Var> = [];                   // visible variables, innermost last
+global nv: int = 0;
+global found: Var = Var { n: "", x: -1, f: -1, p: 0 };
+global fresh: Var = Var { n: "", x: -1, f: -1, p: 0 };
+global nvid: int = 0;
+global var_slot: list<int> = [];               // per variable number
+global var_boxed: list<int> = [];
+global upvs: list<Upv> = [];
+
+global fn_stack: list<int> = [];
+global fp: int = 0;                            // the function being compiled
+global nproto: int = 0;
+global fslot: int = 0;                         // its next free slot
+global fmax: int = 0;
+global loop_depth: int = 0;
+
+global breaks: list<int> = [];                 // jumps to patch at the end of a loop
+global if_jumps: list<int> = [];
+global names: list<str> = [];
+global callees: list<Val> = [];
+global targets: list<Ins> = [];
+
+global link_at: int = 0;
+
+// --- small things -------------------------------------------------------------------------------
+
+fn push1(s: int) {
+    work.push(Work { s: s, a: 0, b: 0, c: 0, d: 0 });
+}
+
+fn push2(s: int, a: int) {
+    work.push(Work { s: s, a: a, b: 0, c: 0, d: 0 });
+}
+
+fn push4(s: int, a: int, b: int, c: int, d: int) {
+    work.push(Work { s: s, a: a, b: b, c: c, d: d });
+}
+
+fn push_expr() {
+    work.push(Work { s: S_EXPR, a: 0, b: 0, c: 0, d: 0 });
+}
+
+fn advance() {
+    if toks.len() > 0 {
+        tok = toks[0];
+        run_command("data remove storage lua:globals state__toks[0]");
+        tk = tok.k;
+        done_line = tl;
+        tl = tok.l;
+    }
+}
+
+fn token_text() -> str {
+    if tk == K_EOF { return "<eof>"; }
+    if tk <= K_STR { return text::to_text(tok.v); }
+    if tk < K_PLUS {
+        for candidate in ["and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while"] {
+            tk -= 1;
+            if tk < K_AND { return candidate; }
+        }
+    }
+    for symbol in ["+", "-", "*", "/", "%", "^", "#", "==", "~=", "<=", ">=", "<", ">", "=", "(", ")", "{", "}", "[", "]", "::", ";", ":", ",", ".", "..", "...", "//", "~"] {
+        tk -= 1;
+        if tk < K_PLUS { return symbol; }
+    }
+    return "?";
+}
+
+fn fail_near(msg: str) {
+    fail(f"line {tl}: {msg} near '{token_text()}'");
+}
+
+fn expect(wanted: int, what: str) {
+    if tk == wanted { advance(); return; }
+    fail_near(f"'{what}' expected");
+}
+
+fn emit(o: int, a: int, b: int) {
+    it.o = o;
+    it.a = a;
+    it.b = b;
+    it.l = done_line;
+    it.k = kv;
+    kv = NIL;
+    code.push(it);
+    cn += 1;
+}
+
+fn drop_last() {
+    run_command("data remove storage lua:globals state__code[-1]");
+    cn -= 1;
+}
+
+/// Make the jump at `at_pc` go to the next instruction.
+fn patch(at_pc: int) {
+    code[at_pc].b = cn;
+    label = cn;
+}
+
+/// Whether the last instruction is `o` and can be merged with what follows.
+fn last_is(o: int) -> bool {
+    if label == cn || cn == 0 { return false; }
+    return code[-1].o == o;
+}
+
+/// A jump taken when the value on the stack is false. A comparison right before it is merged in.
+fn emit_jump_false() -> int {
+    if last_is(OP_CMP) { code[-1].o = OP_CMPJ; return cn - 1; }
+    if last_is(OP_CMPK) { code[-1].o = OP_CMPKJ; return cn - 1; }
+    emit(OP_JF, 0, 0);
+    return cn - 1;
+}
+
+fn block_ends() -> bool {
+    return tk == K_EOF || tk == K_END || tk == K_ELSE || tk == K_ELSEIF || tk == K_UNTIL;
+}
+
+// --- variables ----------------------------------------------------------------------------------
+
+/// Declare a local; returns its number.
+fn declare(name: str, param: int) -> int {
+    let number = nvid;
+    nvid += 1;
+    var_slot.push(fslot);
+    var_boxed.push(0);
+    fresh = Var { n: name, x: number, f: fp, p: param };
+    run_command("data modify storage lua:globals parser__vars append from storage lua:globals parser__fresh");
+    nv += 1;
+    fslot += 1;
+    if fslot > fmax { fmax = fslot; }
+    return number;
+}
+
+fn close_scope(count: int, slot: int) {
+    while nv > count {
+        run_command("data remove storage lua:globals parser__vars[-1]");
+        nv -= 1;
+    }
+    fslot = slot;
+}
+
+/// Before the body of a block: forget its variables when it ends.
+fn push_close() {
+    push4(S_CLOSE, nv, fslot, 0, 0);
+}
+
+fn global_index(name: str) -> int {
+    let known = run_command(f"data get storage lua:globals state__gnames[{{n:\"{name}\"}}].x");
+    if let Ok(index) = known { return index; }
+    let index2 = gnames.len();
+    gnames.push(GlobalName { n: name, x: index2 });
+    return index2;
+}
+
+/// The upvalue index of the found variable in the current function, passing it down through
+/// every function in between.
+fn capture() -> int {
+    let number = found.x;
+    let owner = found.f;
+    let slot = var_slot[number];
+    if var_boxed[number] == 0 {
+        var_boxed[number] = 1;
+        if found.p == 1 {
+            run_command(f"data modify storage lua:globals state__protos[{owner}].boxed append value {slot}");
+        }
+    }
+    let mut from = slot;                       // where the enclosing function has it
+    let mut index = 0;
+    let mut inside = false;
+    for f in fn_stack {
+        if inside {
+            let known = run_command(f"data get storage lua:globals parser__upvs[{{f:{f},v:{number}}}].x");
+            if let Ok(have) = known {
+                index = have;
+            } else {
+                index = protos[f].nu;
+                protos[f].nu = index + 1;
+                upvs.push(Upv { f: f, v: number, x: index });
+                run_command(f"data modify storage lua:globals state__protos[{f}].caps append value {from}");
+            }
+            from = -1 - index;
+        }
+        if f == owner { inside = true; }
+    }
+    return index;
+}
+
+fn emit_get(name: str) {
+    found = NO_VAR;
+    // of several matches the game copies the last, which is the innermost
+    run_command(f"data modify storage lua:globals parser__found set from storage lua:globals parser__vars[{{n:\"{name}\"}}]");
+    kv = Val { t: T_STR, i: 0, s: name };
+    kind = E_PLACE;
+    if found.x < 0 {
+        emit(OP_GETG, global_index(name), 0);
+        return;
+    }
+    if found.f == fp {
+        emit(OP_GETL, found.x, 0);
+        return;
+    }
+    emit(OP_GETU, capture(), 0);
+}
+
+// --- assignment ---------------------------------------------------------------------------------
+
+/// Turn the read that was just emitted into a place to assign to later.
+fn to_target() {
+    targets.push(code[-1]);
+    drop_last();
+}
+
+/// Assign the top of the stack to the last target.
+fn emit_set() {
+    let place = targets[-1];
+    run_command("data remove storage lua:globals parser__targets[-1]");
+    let mut o = OP_SETG;
+    if place.o == OP_GETL { o = OP_SETL; }
+    if place.o == OP_GETU { o = OP_SETU; }
+    if place.o == OP_GETFIELD { o = OP_SETFIELD; }
+    if place.o == OP_GETINDEX { o = OP_SETINDEX; }
+    kv = place.k;
+    emit(o, place.a, 0);
+}
+
+/// Make the expression list just parsed leave exactly `n` values.
+fn adjust_list(n: int) {
+    if el_open {
+        let missing = n - el_n + 1;
+        if missing >= 0 { code[-1].b = missing; return; }
+        code[-1].b = 0;
+        emit(OP_POP, 0 - missing, 0);
+        return;
+    }
+    while el_n < n {
+        emit(OP_PUSHK, 0, 0);
+        el_n += 1;
+    }
+    if el_n > n { emit(OP_POP, el_n - n, 0); }
+}
+
+// --- start and end ------------------------------------------------------------------------------
+
+fn new_proto() {
+    protos.push(Proto { pc: 0, np: 0, va: 0, ns: 0, nu: 0, caps: [], boxed: [], pad: [], ups: [] });
+    fp = nproto;
+    fn_stack.push(fp);
+    nproto += 1;
+    fslot = 0;
+    fmax = 0;
+    loop_depth = 0;
+}
+
+pub fn begin() {
+    work = [];
+    code = [];
+    protos = [];
+    vars = [];
+    var_slot = [];
+    var_boxed = [];
+    upvs = [];
+    fn_stack = [];
+    breaks = [];
+    if_jumps = [];
+    names = [];
+    callees = [];
+    targets = [];
+    cn = 0;
+    label = -1;
+    kv = NIL;
+    nv = 0;
+    nvid = 0;
+    nproto = 0;
+    link_at = 0;
+    new_proto();
+    protos[0].va = 1;
+    push1(S_MAINEND);
+    push1(S_STATS);
+    advance();
+}
+
+/// Do one piece of work. False when the whole program is compiled (or has an error).
+pub fn step() -> bool {
+    if running == 0 || work.len() == 0 { return false; }
+    todo = work[-1];
+    run_command("data remove storage lua:globals parser__work[-1]");
+    let s = todo.s;
+    if s < S_IDXEND {
+        if s < S_EMIT {
+            if s == S_STATS { stats(); return true; }
+            if s == S_CLOSE { close_scope(todo.a, todo.b); return true; }
+            if s == S_EXPR { expression(todo.a); return true; }
+            binary(todo.a);
+            return true;
+        }
+        if s == S_EMIT { emit_binary(todo.a, todo.b); return true; }
+        if s == S_SUFFIX { suffix(); return true; }
+        if s == S_ELNEXT { list_next(todo.a); return true; }
+        if s == S_ARGS { expect(K_RPAREN, ")"); emit_call(todo.a, todo.b); return true; }
+        if s == S_EXPRSTAT { expr_stat(todo.a); return true; }
+        assign(todo.a);
+        return true;
+    }
+    if s < S_FEND {
+        if s < S_TABLE {
+            if s == S_IDXEND { end_index(); return true; }
+            if s == S_PRIMARY { primary(); return true; }
+            if s == S_PAREN { expect(K_RPAREN, ")"); kind = E_OTHER; return true; }
+            if s == S_UN { emit_unary(todo.a); return true; }
+            if s == S_PATCH { patch(todo.a); kind = E_OTHER; return true; }
+            el_n = 1;
+            el_open = false;
+            emit_call(todo.a, todo.b);
+            return true;
+        }
+        if s == S_TABLE {
+            advance();
+            emit(OP_NEWTABLE, 0, 0);
+            push2(S_TC, 0);
+            return true;
+        }
+        if s == S_TC { table_item(todo.a); return true; }
+        if s == S_TCSEP { table_separator(todo.a); return true; }
+        if s == S_TCKEY {
+            expect(K_RBRACK, "]");
+            expect(K_ASSIGN, "=");
+            push_expr();
+            return true;
+        }
+        if s == S_TCKV { emit(OP_SETKV, 0, 0); return true; }
+        table_value(todo.a);
+        return true;
+    }
+    if s < S_WHILEDO {
+        if s == S_FEND { end_function(); return true; }
+        if s == S_LOCAL { end_local(todo.a); return true; }
+        if s == S_LFEND { emit(OP_SETL, todo.a, 0); return true; }
+        if s == S_FSTAT { emit_set(); return true; }
+        if s == S_RET { end_return(); return true; }
+        if s == S_IFTHEN { if_then(todo.a); return true; }
+        if s == S_IFNEXT { if_next(todo.a, todo.b); return true; }
+        end_if(todo.a);
+        return true;
+    }
+    if s == S_WHILEDO { while_do(todo.a); return true; }
+    if s == S_WHILEEND { end_while(todo.a, todo.b, todo.c); return true; }
+    if s == S_UNTIL { expect(K_UNTIL, "until"); push4(S_UNTILEND, todo.a, todo.b, todo.c, todo.d); push_expr(); return true; }
+    if s == S_UNTILEND { end_repeat(todo.a, todo.b, todo.c, todo.d); return true; }
+    if s == S_FORA { expect(K_COMMA, ","); push1(S_FORB); push_expr(); return true; }
+    if s == S_FORB {
+        if tk == K_COMMA { advance(); push1(S_FORC); push_expr(); return true; }
+        kv = Val { t: T_INT, i: 1, s: "" };
+        emit(OP_PUSHK, 0, 0);
+        for_body();
+        return true;
+    }
+    if s == S_FORC { for_body(); return true; }
+    if s == S_FOREND { end_for(todo.a, todo.b, todo.c); return true; }
+    if s == S_GFOR { generic_body(todo.a); return true; }
+    if s == S_GFEND { end_generic(todo.a, todo.b, todo.c, todo.d); return true; }
+    // the end of the program
+    if tk != K_EOF { fail_near("'<eof>' expected"); return false; }
+    emit(OP_RET, 0, 0);
+    protos[0].ns = fmax;
+    return false;
+}
+
+// --- statements ---------------------------------------------------------------------------------
+
+fn stats() {
+    if block_ends() { return; }
+    push1(S_STATS);
+    if tk == K_NAME || tk == K_LPAREN {
+        push2(S_EXPRSTAT, 1);
+        push1(S_PRIMARY);
+        return;
+    }
+    let word = tk;
+    if word == K_LOCAL { advance(); local_stat(); return; }
+    if word == K_IF { advance(); push2(S_IFTHEN, if_jumps.len()); push_expr(); return; }
+    if word == K_FOR { advance(); for_stat(); return; }
+    if word == K_WHILE {
+        advance();
+        push2(S_WHILEDO, cn);
+        label = cn;
+        push_expr();
+        return;
+    }
+    if word == K_FUNCTION { advance(); function_stat(); return; }
+    if word == K_RETURN { advance(); return_stat(); return; }
+    if word == K_SEMI { advance(); return; }
+    if word == K_DO {
+        advance();
+        push4(S_IFEND, if_jumps.len(), 0, 0, 0);  // just an `end`
+        push_close();
+        push1(S_STATS);
+        return;
+    }
+    if word == K_REPEAT {
+        advance();
+        label = cn;
+        loop_depth += 1;
+        push4(S_UNTIL, cn, nv, fslot, breaks.len());
+        push1(S_STATS);
+        return;
+    }
+    if word == K_BREAK {
+        if loop_depth == 0 { fail_near("break outside a loop"); return; }
+        advance();
+        breaks.push(cn);
+        emit(OP_JMP, 0, 0);
+        return;
+    }
+    if word == K_GOTO || word == K_DCOLON { fail_near("goto is not supported"); return; }
+    fail_near("unexpected symbol");
+}
+
+fn expr_stat(n: int) {
+    if tk == K_ASSIGN || tk == K_COMMA {
+        if kind != E_PLACE { fail_near("syntax error"); return; }
+        to_target();
+        if tk == K_COMMA {
+            advance();
+            push2(S_EXPRSTAT, n + 1);
+            push1(S_PRIMARY);
+            return;
+        }
+        advance();
+        push2(S_ASSIGN, n);
+        push2(S_ELNEXT, 1);
+        push_expr();
+        return;
+    }
+    if n > 1 || kind != E_OPEN { fail_near("syntax error"); return; }
+    code[-1].b = 0;
+}
+
+fn assign(n: int) {
+    adjust_list(n);
+    if n == 1 { emit_set(); return; }
+    emit(OP_STASH, n, 0);
+    for _i in 0..n {
+        emit(OP_UNSTASH, 0, 0);
+        emit_set();
+    }
+}
+
+fn take_name() -> str {
+    if tk != K_NAME { fail_near("name expected"); return ""; }
+    let name = tok.v.s;
+    advance();
+    return name;
+}
+
+fn local_stat() {
+    if tk == K_FUNCTION {
+        advance();
+        let name = take_name();
+        // declared (and boxed) before the body, so the function can call itself
+        let number = declare(name, 0);
+        emit(OP_PUSHK, 0, 0);
+        emit(OP_DECL, number, 0);
+        push2(S_LFEND, number);
+        function_body(false);
+        return;
+    }
+    let mut n = 0;
+    let mut more = true;
+    while more {
+        names.push(take_name());
+        n += 1;
+        if tk == K_LT {                        // <const>
+            advance();
+            let attribute = take_name();
+            if attribute != "const" { fail_near("only the attribute <const> is supported"); }
+            expect(K_GT, ">");
+        }
+        more = tk == K_COMMA && running == 1;
+        if more { advance(); }
+    }
+    el_n = 0;
+    el_open = false;
+    push2(S_LOCAL, n);
+    if tk == K_ASSIGN {
+        advance();
+        push2(S_ELNEXT, 1);
+        push_expr();
+    }
+}
+
+/// Declare the last `n` names and store the values on the stack in them.
+fn declare_names(n: int) {
+    let first = nvid;
+    let base = names.len() - n;
+    for i in 0..n { declare(names[base + i], 0); }
+    let mut j = n;
+    while j > 0 {
+        j -= 1;
+        emit(OP_DECL, first + j, 0);
+        run_command("data remove storage lua:globals parser__names[-1]");
+    }
+}
+
+fn end_local(n: int) {
+    adjust_list(n);
+    declare_names(n);
+}
+
+fn function_stat() {
+    emit_get(take_name());
+    let mut method = false;
+    while !method && (tk == K_DOT || tk == K_COLON) {
+        method = tk == K_COLON;
+        advance();
+        kv = Val { t: T_STR, i: 0, s: take_name() };
+        emit(OP_GETFIELD, 0, 0);
+    }
+    to_target();
+    push1(S_FSTAT);
+    function_body(method);
+}
+
+fn return_stat() {
+    let empty = block_ends();
+    if empty || tk == K_SEMI {
+        emit(OP_RET, 0, 0);
+        after_return();
+        return;
+    }
+    push1(S_RET);
+    push2(S_ELNEXT, 1);
+    push_expr();
+}
+
+fn end_return() {
+    if el_open { emit(OP_RETM, el_n - 1, 0); } else { emit(OP_RET, el_n, 0); }
+    after_return();
+}
+
+fn after_return() {
+    if tk == K_SEMI { advance(); }
+    if !block_ends() { fail_near("'end' expected"); }
+}
+
+fn if_then(first_jump: int) {
+    expect(K_THEN, "then");
+    push4(S_IFNEXT, first_jump, emit_jump_false(), 0, 0);
+    push_close();
+    push1(S_STATS);
+}
+
+fn if_next(first_jump: int, jump: int) {
+    if tk == K_ELSEIF || tk == K_ELSE {
+        if_jumps.push(cn);
+        emit(OP_JMP, 0, 0);
+        patch(jump);
+        if tk == K_ELSEIF {
+            advance();
+            push2(S_IFTHEN, first_jump);
+            push_expr();
+            return;
+        }
+        advance();
+        push2(S_IFEND, first_jump);
+        push_close();
+        push1(S_STATS);
+        return;
+    }
+    patch(jump);
+    end_if(first_jump);
+}
+
+fn end_if(first_jump: int) {
+    expect(K_END, "end");
+    while if_jumps.len() > first_jump {
+        patch(if_jumps[-1]);
+        run_command("data remove storage lua:globals parser__if_jumps[-1]");
+    }
+}
+
+fn patch_breaks(first_break: int) {
+    loop_depth -= 1;
+    while breaks.len() > first_break {
+        patch(breaks[-1]);
+        run_command("data remove storage lua:globals parser__breaks[-1]");
+    }
+}
+
+fn while_do(begin_pc: int) {
+    expect(K_DO, "do");
+    loop_depth += 1;
+    push4(S_WHILEEND, begin_pc, emit_jump_false(), breaks.len(), 0);
+    push_close();
+    push1(S_STATS);
+}
+
+fn end_while(begin_pc: int, jump: int, first_break: int) {
+    expect(K_END, "end");
+    emit(OP_JMP, 0, begin_pc);
+    patch(jump);
+    patch_breaks(first_break);
+}
+
+fn end_repeat(begin_pc: int, count: int, slot: int, first_break: int) {
+    let jump = emit_jump_false();
+    code[jump].b = begin_pc;
+    close_scope(count, slot);
+    patch_breaks(first_break);
+}
+
+fn for_stat() {
+    let mut n = 1;
+    names.push(take_name());
+    if tk == K_ASSIGN {
+        advance();
+        push1(S_FORA);
+        push_expr();
+        return;
+    }
+    while tk == K_COMMA && running == 1 {
+        advance();
+        names.push(take_name());
+        n += 1;
+    }
+    expect(K_IN, "in");
+    push2(S_GFOR, n);
+    push2(S_ELNEXT, 1);
+    push_expr();
+}
+
+fn for_body() {
+    expect(K_DO, "do");
+    loop_depth += 1;
+    push4(S_FOREND, cn, breaks.len(), nvid, 0);
+    push_close();
+    push1(S_STATS);
+    emit(OP_FORPREP, 0, 0);
+    declare_names(1);
+    label = cn;
+}
+
+fn end_for(prep: int, first_break: int, number: int) {
+    expect(K_END, "end");
+    emit(OP_FORLOOP, number, prep + 1);
+    patch(prep);
+    patch_breaks(first_break);
+    emit(OP_POPLOOP, 0, 0);
+}
+
+fn generic_body(n: int) {
+    adjust_list(3);
+    expect(K_DO, "do");
+    loop_depth += 1;
+    push4(S_GFEND, cn, breaks.len(), n, 0);
+    push_close();
+    push1(S_STATS);
+    emit(OP_TFORPREP, 0, 0);
+    declare_names(n);
+}
+
+fn end_generic(prep: int, first_break: int, n: int, _d: int) {
+    expect(K_END, "end");
+    patch(prep);
+    emit(OP_TFORCALL, n, 0);
+    emit(OP_TFORTEST, n, prep + 1);
+    patch_breaks(first_break);
+    label = cn;
+    emit(OP_POPLOOP, 0, 0);
+}
+
+// --- functions ----------------------------------------------------------------------------------
+
+/// From the `(` of the parameters on. The body is compiled in place; the CLOSURE instruction in
+/// front of it jumps over it.
+fn function_body(method: bool) {
+    push4(S_FEND, nv, fslot, fmax, loop_depth);
+    emit(OP_CLOSURE, nproto, 0);
+    new_proto();
+    label = cn;
+    expect(K_LPAREN, "(");
+    let mut n = 0;
+    if method { declare("self", 1); n = 1; }
+    let mut more = tk != K_RPAREN;
+    while more && running == 1 {
+        more = false;
+        if tk == K_DOTS {
+            advance();
+            protos[fp].va = 1;
+        } else {
+            declare(take_name(), 1);
+            n += 1;
+            if tk == K_COMMA { advance(); more = true; }
+        }
+    }
+    expect(K_RPAREN, ")");
+    protos[fp].np = n;
+    protos[fp].pc = cn;
+    push1(S_STATS);
+}
+
+fn end_function() {
+    expect(K_END, "end");
+    emit(OP_RET, 0, 0);
+    protos[fp].ns = fmax;
+    patch(protos[fp].pc - 1);
+    close_scope(todo.a, todo.b);
+    fmax = todo.c;
+    loop_depth = todo.d;
+    run_command("data remove storage lua:globals parser__fn_stack[-1]");
+    fp = fn_stack[-1];
+    kind = E_OTHER;
+}
+
+// --- expressions --------------------------------------------------------------------------------
+
+fn expression(limit: int) {
+    push2(S_BIN, limit);
+    if tk == K_NAME || tk == K_LPAREN { push1(S_PRIMARY); return; }
+    kind = E_OTHER;
+    if tk == K_NUM || tk == K_STR {
+        kv = tok.v;
+        emit(OP_PUSHK, 0, 0);
+        advance();
+        return;
+    }
+    if tk == K_NOT || tk == K_MINUS || tk == K_HASH {
+        push2(S_UN, tk);
+        push2(S_EXPR, 12);
+        advance();
+        return;
+    }
+    if tk == K_LBRACE { push1(S_TABLE); return; }
+    if tk == K_FUNCTION { advance(); function_body(false); return; }
+    if tk == K_NIL { emit(OP_PUSHK, 0, 0); advance(); return; }
+    if tk == K_TRUE { kv = TRUE_V; emit(OP_PUSHK, 0, 0); advance(); return; }
+    if tk == K_FALSE { kv = FALSE_V; emit(OP_PUSHK, 0, 0); advance(); return; }
+    if tk == K_DOTS {
+        if protos[fp].va == 0 { fail_near("cannot use '...' outside a vararg function"); return; }
+        emit(OP_VARARG, 0, 1);
+        kind = E_OPEN;
+        advance();
+        return;
+    }
+    fail_near("unexpected symbol");
+}
+
+/// Left priority of a binary operator, 0 when `tk` is not one.
+fn priority() -> int {
+    if tk < K_PLUS {
+        if tk == K_AND { return 2; }
+        if tk == K_OR { return 1; }
+        return 0;
+    }
+    if tk <= K_MINUS { return 10; }
+    if tk <= K_PERCENT { return 11; }
+    if tk == K_CARET { return 14; }
+    if tk >= K_EQ && tk <= K_GT { return 3; }
+    if tk == K_CONCAT { return 9; }
+    if tk == K_IDIV { return 11; }
+    return 0;
+}
+
+fn binary(limit: int) {
+    let level = priority();
+    if level <= limit { return; }
+    let operator = tk;
+    let line = tl;
+    advance();
+    push2(S_BIN, limit);
+    if operator == K_AND || operator == K_OR {
+        push2(S_PATCH, cn);
+        if operator == K_AND { emit(OP_JAND, 0, 0); } else { emit(OP_JOR, 0, 0); }
+        push2(S_EXPR, level);
+        return;
+    }
+    push4(S_EMIT, operator, line, 0, 0);
+    if operator == K_CARET || operator == K_CONCAT { push2(S_EXPR, level - 1); } else { push2(S_EXPR, level); }
+}
+
+/// `line` is where the operator is, for error messages.
+fn emit_binary(operator: int, line: int) {
+    kind = E_OTHER;
+    let compare = operator >= K_EQ && operator <= K_GT;
+    if last_is(OP_PUSHK) {
+        if compare { code[-1].o = OP_CMPK; } else { code[-1].o = OP_BINK; }
+        code[-1].a = operator;
+        code[-1].l = line;
+        return;
+    }
+    if compare { emit(OP_CMP, operator, 0); } else { emit(OP_BIN, operator, 0); }
+    code[-1].l = line;
+}
+
+fn emit_unary(operator: int) {
+    kind = E_OTHER;
+    if operator == K_NOT { emit(OP_NOT, 0, 0); return; }
+    if operator == K_HASH { emit(OP_LEN, 0, 0); return; }
+    if last_is(OP_PUSHK) {
+        if code[-1].k.t == T_INT {
+            code[-1].k.i = 0 - code[-1].k.i;
+            return;
+        }
+    }
+    emit(OP_NEG, 0, 0);
+}
+
+fn primary() {
+    if tk == K_NAME {
+        push1(S_SUFFIX);
+        let name = tok.v.s;
+        emit_get(name);
+        advance();
+        return;
+    }
+    if tk == K_LPAREN {
+        advance();
+        push1(S_SUFFIX);
+        push1(S_PAREN);
+        push_expr();
+        return;
+    }
+    fail_near("unexpected symbol");
+}
+
+fn suffix() {
+    if tk == K_LPAREN || tk == K_STR || tk == K_LBRACE { push1(S_SUFFIX); call_args(0); return; }
+    if tk == K_DOT {
+        push1(S_SUFFIX);
+        advance();
+        kv = Val { t: T_STR, i: 0, s: take_name() };
+        emit(OP_GETFIELD, 0, 0);
+        kind = E_PLACE;
+        return;
+    }
+    if tk == K_LBRACK {
+        advance();
+        push1(S_SUFFIX);
+        push1(S_IDXEND);
+        push_expr();
+        return;
+    }
+    if tk == K_COLON {
+        push1(S_SUFFIX);
+        advance();
+        kv = Val { t: T_STR, i: 0, s: take_name() };
+        emit(OP_SELF, 0, 0);
+        if tk == K_LPAREN || tk == K_STR || tk == K_LBRACE { call_args(1); return; }
+        fail_near("function arguments expected");
+    }
+}
+
+fn end_index() {
+    expect(K_RBRACK, "]");
+    kind = E_PLACE;
+    if last_is(OP_PUSHK) { code[-1].o = OP_GETFIELD; return; }
+    emit(OP_GETINDEX, 0, 0);
+}
+
+/// `extra` is 1 for a method call, whose object is already on the stack.
+fn call_args(extra: int) {
+    let line = tl;
+    callees.push(code[-1].k);                  // the name, for error messages
+    if tk == K_STR {
+        kv = tok.v;
+        emit(OP_PUSHK, 0, 0);
+        advance();
+        el_n = 1;
+        el_open = false;
+        emit_call(extra, line);
+        return;
+    }
+    if tk == K_LBRACE {
+        push4(S_CALL1, extra, line, 0, 0);
+        push1(S_TABLE);
+        return;
+    }
+    advance();
+    if tk == K_RPAREN {
+        advance();
+        el_n = 0;
+        el_open = false;
+        emit_call(extra, line);
+        return;
+    }
+    push4(S_ARGS, extra, line, 0, 0);
+    push2(S_ELNEXT, 1);
+    push_expr();
+}
+
+fn emit_call(extra: int, line: int) {
+    kv = callees[-1];
+    run_command("data remove storage lua:globals parser__callees[-1]");
+    if el_open { emit(OP_CALLM, el_n - 1 + extra, 1); } else { emit(OP_CALL, el_n + extra, 1); }
+    code[-1].l = line;
+    kind = E_OPEN;
+}
+
+fn list_next(n: int) {
+    if tk == K_COMMA {
+        advance();
+        push2(S_ELNEXT, n + 1);
+        push_expr();
+        return;
+    }
+    el_n = n;
+    el_open = kind == E_OPEN;
+    if el_open { code[-1].b = -1; }
+}
+
+fn table_item(n: int) {
+    if tk == K_RBRACE { advance(); kind = E_OTHER; return; }
+    if tk == K_LBRACK {
+        advance();
+        push2(S_TCSEP, n);
+        push1(S_TCKV);
+        push1(S_TCKEY);
+        push_expr();
+        return;
+    }
+    if tk == K_NAME && toks[0].k == K_ASSIGN {
+        kv = tok.v;
+        emit(OP_PUSHK, 0, 0);
+        advance();
+        advance();
+        push2(S_TCSEP, n);
+        push1(S_TCKV);
+        push_expr();
+        return;
+    }
+    push2(S_TCSEP, n + 1);
+    push2(S_TCITEM, n + 1);
+    push_expr();
+}
+
+fn table_value(n: int) {
+    let ends = tk == K_RBRACE || ((tk == K_COMMA || tk == K_SEMI) && toks[0].k == K_RBRACE);
+    if kind == E_OPEN && ends {
+        code[-1].b = -1;
+        emit(OP_SETITEMM, n, 0);
+        return;
+    }
+    emit(OP_SETITEM, n, 0);
+}
+
+fn table_separator(n: int) {
+    if tk == K_COMMA || tk == K_SEMI {
+        advance();
+        push2(S_TC, n);
+        return;
+    }
+    if tk == K_RBRACE { advance(); kind = E_OTHER; return; }
+    fail_near("'}' expected");
+}
+
+// --- linking ------------------------------------------------------------------------------------
+
+/// Whether a local is captured by a function is only known at the end, so locals are compiled by
+/// number and this pass fills in the slot and the kind of access. One instruction per call.
+pub fn link_step() -> bool {
+    if running == 0 { return false; }
+    if link_at >= cn {
+        for i in 0..nproto {
+            let mut pad: list<Val> = [];
+            let fill = protos[i].ns - protos[i].np;
+            for _j in 0..fill { pad.push(NIL); }
+            protos[i].pad = pad;
+        }
+        return false;
+    }
+    let o = code[link_at].o;
+    if o == OP_GETL || o == OP_SETL || o == OP_DECL || o == OP_FORLOOP {
+        let number = code[link_at].a;
+        let boxed = var_boxed[number] == 1;
+        code[link_at].a = var_slot[number];
+        if boxed {
+            if o == OP_GETL { code[link_at].o = OP_GETB; }
+            if o == OP_SETL { code[link_at].o = OP_SETB; }
+            if o == OP_DECL { code[link_at].o = OP_DECLB; }
+            if o == OP_FORLOOP { code[link_at].a = -1; }
+        } else if o == OP_DECL {
+            code[link_at].o = OP_SETL;
+        }
+    }
+    link_at += 1;
+    return true;
+}

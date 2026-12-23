@@ -1,0 +1,67 @@
+//! A Lua interpreter that runs inside Minecraft.
+//!
+//! `/function lua:editor` opens a text box to type a program in. The program goes through
+//! `lexer` (text to tokens), `parser` (tokens to instructions) and `vm` (runs them), all in one
+//! task, a slice per tick, so a long program does not freeze the game.
+
+import std::*;
+import game::*;
+import state::*;
+import text;
+import runner;
+import textbox;
+import tests;
+import lua_tests;
+
+/// A program put here by hand, with `/data`, is saved in the editor and run.
+global input: str = "";
+global status_line: str = "";
+
+#[load]
+fn setup() {
+    init_tables();
+    if running == 1 { fail("stopped by a reload"); }
+    run_command("tellraw @a [{text:\"Lua: \",color:\"gold\"},{text:\"[write Lua]\",color:\"green\",click_event:{action:\"run_command\",command:\"function lua:editor\"}},{text:\" or /function lua:editor\",color:\"gray\"}]");
+}
+
+#[tick]
+fn check_input() {
+    textbox::check_request();
+    // not `input != ""`, which is also true when the storage is gone after `_uninstall`
+    if input.len() > 0 {
+        textbox::save(input);
+        input = "";
+        textbox::run_draft();
+    }
+}
+
+/// Open the text box. Run it as a player.
+fn editor() {
+    textbox::open();
+}
+
+/// Run the program in the editor.
+fn run() {
+    textbox::run_draft();
+}
+
+/// Stop the running program.
+fn stop() {
+    runner::stop();
+}
+
+/// Tell whether a program is running, for how long and where it is.
+fn status() {
+    status_line = text::escaped(runner::status(), 0);
+    if running == 1 {
+        run_command("tellraw @s [{text:\"Lua: \",color:\"gold\"},{nbt:\"status_line\",storage:\"lua:globals\",color:\"white\"},{text:\" [stop]\",color:\"red\",click_event:{action:\"run_command\",command:\"function lua:stop\"}},{text:\" [edit]\",color:\"green\",click_event:{action:\"run_command\",command:\"function lua:editor\"}}]");
+        return;
+    }
+    run_command("tellraw @s [{text:\"Lua: \",color:\"gold\"},{nbt:\"status_line\",storage:\"lua:globals\",color:\"white\"},{text:\" [run]\",color:\"aqua\",click_event:{action:\"run_command\",command:\"function lua:run\"}},{text:\" [edit]\",color:\"green\",click_event:{action:\"run_command\",command:\"function lua:editor\"}}]");
+}
+
+/// Run a small example.
+fn demo() {
+    src = "-- a table of squares\nlocal squares = {}\nfor i = 1, 5 do squares[i] = i * i end\nprint(table.concat(squares, ' '))\n\n-- a closure that counts\nlocal function counter()\n  local n = 0\n  return function() n = n + 1; return n end\nend\nlocal tick = counter()\ntick()\nprint('counted to ' .. tick())\nprint(string.format('pi is about %.2f', math.pi))";
+    runner::launch();
+}

@@ -1,0 +1,111 @@
+//! Tests of the machinery around programs, and the helpers of `lua_tests` (programs whose output is
+//! compared with real Lua).
+
+import std::*;
+import game::*;
+import testing::*;
+import state::{src, running, out, err};
+import runner;
+import text;
+
+pub fn check_line(i: int, expected: str) {
+    if i >= out.len() { return; }
+    if out[i] != expected {
+        say(f"line {i + 1}: expected {expected}");
+        say(f"line {i + 1}: got      {out[i]}");
+        testing::fail("wrong output");
+    }
+}
+
+pub fn check_error(expected: str) {
+    if err != expected {
+        say(f"expected error: {expected}");
+        say(f"got error:      {err}");
+        testing::fail("wrong error");
+    }
+}
+
+/// A program that never ends must neither freeze the game nor survive `stop`.
+#[test]
+fn endless_program_can_be_stopped() {
+    src = "while true do n = (n or 0) + 1 end";
+    runner::launch();
+    wait(40);
+    assert(running == 1, "still running");
+    runner::stop();
+    wait(3);
+    assert(running == 0, "stopped");
+    check_error("stopped");
+}
+
+/// Starting a program replaces the one that is running, and nothing is left over from it.
+#[test]
+fn new_program_replaces_the_old() {
+    src = "x = 1 while true do end";
+    runner::launch();
+    wait(20);
+    src = "print(x)";
+    runner::launch();
+    while running == 1 { wait(1); }
+    check_error("");
+    assert_eq(out.len(), 1, "lines printed");
+    check_line(0, "nil");
+}
+
+/// A program given by hand: here with quotes, backslashes and two lines.
+#[test]
+fn input_is_picked_up() {
+    let r = run_command("data modify storage lua:globals input set value \"print(\\\"a\\\\\\\\b\\\")\\nprint('it\\\\'s')\"");
+    assert(r.is_ok(), "input set");
+    wait(20);
+    check_error("");
+    assert_eq(out.len(), 2, "lines printed");
+    check_line(0, "ab");
+    check_line(1, "it's");
+}
+
+global original: str = "";
+global copy: str = "";
+
+/// Put `original` between quotes in a command, as the editor does, and see if it comes out the same.
+fn check_round_trip() {
+    let pasted = text::escaped(original, 2);
+    copy = "";
+    let r = run_command(f"data modify storage lua:globals tests__copy set value \"{pasted}\"");
+    assert(r.is_ok(), "the command is accepted");
+    assert(copy == original, "the text is the same");
+}
+
+/// One, two and three rounds of joining, with quotes, backslashes, line ends and a `$(..)`.
+#[test]
+fn text_survives_the_editor() {
+    original = "\"\\";
+    check_round_trip();
+    original = "print(\"a\\\\b\") -- \"q\" \\ $(code) {x}\nlocal s = 'it\\'s \"\" \\\\\\\\'\n	print(s)";
+    check_round_trip();
+    original = "print(\"a\\\\b\") -- \"q\" \\ $(code) {x}\nlocal s = 'it\\'s \"\" \\\\\\\\'\n	print(s)\nprint(\"line 0\", '\\\\')\nprint(\"line 1\", '\\\\')\nprint(\"line 2\", '\\\\')\nprint(\"line 3\", '\\\\')\nprint(\"line 4\", '\\\\')\nprint(\"line 5\", '\\\\')\nprint(\"line 6\", '\\\\')\nprint(\"line 7\", '\\\\')\nprint(\"line 8\", '\\\\')\nprint(\"line 9\", '\\\\')\nprint(\"line 10\", '\\\\')\nprint(\"line 11\", '\\\\')\nprint(\"line 12\", '\\\\')\nprint(\"line 13\", '\\\\')\nprint(\"line 14\", '\\\\')\nprint(\"line 15\", '\\\\')\nprint(\"line 16\", '\\\\')\nprint(\"line 17\", '\\\\')\nprint(\"line 18\", '\\\\')\nprint(\"line 19\", '\\\\')\nprint(\"line 20\", '\\\\')\nprint(\"line 21\", '\\\\')\nprint(\"line 22\", '\\\\')\nprint(\"line 23\", '\\\\')\nprint(\"line 24\", '\\\\')\nprint(\"line 25\", '\\\\')\nprint(\"line 26\", '\\\\')\nprint(\"line 27\", '\\\\')\nprint(\"line 28\", '\\\\')\nprint(\"line 29\", '\\\\')\nprint(\"line 30\", '\\\\')\nprint(\"line 31\", '\\\\')\nprint(\"line 32\", '\\\\')\nprint(\"line 33\", '\\\\')\nprint(\"line 34\", '\\\\')\nprint(\"line 35\", '\\\\')\nprint(\"line 36\", '\\\\')\nprint(\"line 37\", '\\\\')\nprint(\"line 38\", '\\\\')\nprint(\"line 39\", '\\\\')\nprint(\"line 40\", '\\\\')\nprint(\"line 41\", '\\\\')\nprint(\"line 42\", '\\\\')\nprint(\"line 43\", '\\\\')\nprint(\"line 44\", '\\\\')\nprint(\"line 45\", '\\\\')\nprint(\"line 46\", '\\\\')\nprint(\"line 47\", '\\\\')\nprint(\"line 48\", '\\\\')\nprint(\"line 49\", '\\\\')\nprint(\"line 50\", '\\\\')\nprint(\"line 51\", '\\\\')\nprint(\"line 52\", '\\\\')\nprint(\"line 53\", '\\\\')\nprint(\"line 54\", '\\\\')\nprint(\"line 55\", '\\\\')\nprint(\"line 56\", '\\\\')\nprint(\"line 57\", '\\\\')\nprint(\"line 58\", '\\\\')\nprint(\"line 59\", '\\\\')";
+    assert(original.len() > 1000, "long enough for three rounds");
+    check_round_trip();
+    original = "print(1)";
+    check_round_trip();
+}
+
+/// The buttons: save keeps the text without running it, run runs it, stop stops it.
+#[test]
+fn editor_buttons_work() {
+    run_command("data modify storage lua:globals textbox__request set value {what:1,code:\"while true do x = \\\"\\\\\\\"\\\" end\"}");
+    wait(5);
+    assert(running == 0, "saving does not run");
+    assert(runner::status() == "Not running", "status before the first run");
+    run_command("data modify storage lua:globals textbox__request set value {what:2,code:\"while true do x = \\\"\\\\\\\"\\\" end\"}");
+    wait(45);
+    assert(running == 1, "running");
+    let status = runner::status();
+    say(f"STATUS {status}");
+    assert(status == "Running for 2.3 s, now on line 1", "status while running");
+    run_command("data modify storage lua:globals textbox__request set value {what:3,code:\"print(2)\"}");
+    wait(5);
+    assert(running == 0, "stopped");
+    check_error("stopped");
+    say(f"STATUS {runner::status()}");
+}

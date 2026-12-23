@@ -1,0 +1,230 @@
+//! Text helpers. A string that holds `"` or `\` breaks the command it is pasted into, so inside
+//! the interpreter those two characters are the private-use characters U+E000 and U+E001. They are
+//! put in when a string literal is read and turned back when text leaves: `show` and `escaped`.
+
+import std::*;
+import game::*;
+import state::*;
+
+pub const QUOTE: str = "";
+pub const BACKSLASH: str = "";
+
+global rest: str = "";
+global one: str = "";
+global piece: str = "";
+global pieces: list<str> = [];
+global joined: list<str> = [];
+global number: str = "";
+
+/// `s[from..to]`, counting from 0.
+pub fn slice(s: str, from: int, to: int) -> str {
+    spent += 1;
+    if to <= from { return ""; }
+    rest = s;
+    piece = "";
+    run_command(f"data modify storage lua:globals text__piece set string storage lua:globals text__rest {from} {to}");
+    return piece;
+}
+
+/// The code of a character, or 63 (`?`) when it is not ASCII.
+pub fn code_of(c: str) -> int {
+    let r = run_command(f"data get storage lua:globals state__char_code.\"{c}\"");
+    return r.unwrap_or(63);
+}
+
+pub fn char_of(code_point: int) -> str {
+    if code_point == 10 { return "\n"; }
+    if code_point == 9 { return "\t"; }
+    if code_point < 32 || code_point > 126 { return "?"; }
+    return slice(ascii, code_point - 32, code_point - 31);
+}
+
+/// 1 letter or `_`, 2 digit, 40 and up the token of a one-character symbol, 0 anything else.
+pub fn class_of(c: str) -> int {
+    let r = run_command(f"data get storage lua:globals state__char_class.\"{c}\"");
+    return r.unwrap_or(0);
+}
+
+/// Take the first character off `rest` into `one`.
+fn take() {
+    spent += 1;
+    run_command("data modify storage lua:globals text__one set string storage lua:globals text__rest 0 1");
+    if rest.len() == 1 { rest = ""; return; }
+    run_command("data modify storage lua:globals text__rest set string storage lua:globals text__rest 1");
+}
+
+/// Split into `pieces` around quotes and backslashes (stand-ins or real ones); each becomes a piece
+/// holding `quote` or `backslash`.
+fn split(s: str, quote: str, backslash: str) {
+    pieces = [];
+    let total = s.len();
+    let mut block_at = 0;
+    // in blocks, because taking a character off a string copies the rest of it
+    while block_at < total {
+        let mut block_end = block_at + 200;
+        if block_end > total { block_end = total; }
+        let block = slice(s, block_at, block_end);
+        let size = block_end - block_at;
+        let mut scan = block;
+        let mut begin_at = 0;
+        let mut i = 0;
+        while i < size {
+            rest = scan;
+            take();
+            scan = rest;
+            let is_quote = one == QUOTE || one == "\"";
+            if is_quote || one == BACKSLASH || one == "\\" {
+                if i > begin_at { pieces.push(slice(block, begin_at, i)); }
+                if is_quote { pieces.push(quote); } else { pieces.push(backslash); }
+                begin_at = i + 1;
+            }
+            i += 1;
+        }
+        if size > begin_at { pieces.push(slice(block, begin_at, size)); }
+        block_at = block_end;
+    }
+}
+
+/// Print a line in chat and remember it in `out`.
+pub fn show(line: str) {
+    out.push(line);
+    if out.len() > 100 { run_command("data remove storage lua:globals state__out[0]"); }
+    if !has_quotes { print(line); return; }
+    split(line, "\"", "\\");
+    run_command("tellraw @a {nbt:\"text__pieces[]\",storage:\"lua:globals\",separator:\"\"}");
+}
+
+/// Show the error that stopped the program, in red.
+pub fn show_error() {
+    split(err, "\"", "\\");
+    run_command("tellraw @a {nbt:\"text__pieces[]\",storage:\"lua:globals\",separator:\"\",color:\"red\"}");
+}
+
+/// A quote and a backslash, escaped 0 to 5 times.
+const QUOTES: list<str> = ["\"", "\\\"", "\\\\\\\"", "\\\\\\\\\\\\\\\"", "\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\"", "\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\""];
+const BACKSLASHES: list<str> = ["\\", "\\\\", "\\\\\\\\", "\\\\\\\\\\\\\\\\", "\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\", "\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\"];
+
+/// The text with real quotes and backslashes, escaped `level` times (0 to 2): 0 to run it as a
+/// command, 2 to put it between quotes in an f-string that is run as a command.
+///
+/// Text with a quote in it cannot be joined to other text, because pasting takes one level of
+/// escaping off. So the pieces start with as many extra levels as there will be joins, and every
+/// piece goes through the same number of joins.
+pub fn escaped(s: str, level: int) -> str {
+    let total = s.len();
+    let mut joins = 3;                         // 32 pieces at a time: enough for 32,768
+    if total <= 1000 { joins = 2; }
+    if total <= 32 { joins = 1; }
+    split(s, QUOTES[level + joins], BACKSLASHES[level + joins]);
+    for _i in 0..joins { join_groups(); }
+    if pieces.len() == 0 { return ""; }
+    return pieces[0];
+}
+
+fn join_groups() {
+    joined = [];
+    while pieces.len() % 32 != 0 { pieces.push(""); }
+    while pieces.len() > 0 {
+        joined.push(f"{pieces[0]}{pieces[1]}{pieces[2]}{pieces[3]}{pieces[4]}{pieces[5]}{pieces[6]}{pieces[7]}{pieces[8]}{pieces[9]}{pieces[10]}{pieces[11]}{pieces[12]}{pieces[13]}{pieces[14]}{pieces[15]}{pieces[16]}{pieces[17]}{pieces[18]}{pieces[19]}{pieces[20]}{pieces[21]}{pieces[22]}{pieces[23]}{pieces[24]}{pieces[25]}{pieces[26]}{pieces[27]}{pieces[28]}{pieces[29]}{pieces[30]}{pieces[31]}");
+        for _i in 0..32 { run_command("data remove storage lua:globals text__pieces[0]"); }
+    }
+    pieces = joined;
+}
+
+/// Read a number the way Lua writes them into `x`; false when the text is not one.
+pub fn to_number(s: str) -> bool {
+    let total = s.len();
+    if total == 0 { return false; }
+    let mut scan = s;
+    let mut hex = false;
+    let mut dots = 0;
+    let mut digits = 0;
+    let mut exponent = false;
+    let mut previous = "";
+    let mut value = 0;
+    let mut i = 0;
+    while i < total {
+        rest = scan;
+        take();
+        scan = rest;
+        let c = one;
+        let kind = class_of(c);
+        if hex {
+            let code_point = code_of(c);
+            let mut digit = -1;
+            if kind == 2 { digit = code_point - 48; }
+            if code_point >= 97 && code_point <= 102 { digit = code_point - 87; }
+            if code_point >= 65 && code_point <= 70 { digit = code_point - 55; }
+            if digit < 0 { return false; }
+            value = value * 16 + digit;
+            digits += 1;
+        } else if kind == 2 {
+            digits += 1;
+        } else if c == "." {
+            dots += 1;
+            if dots > 1 || exponent { return false; }
+        } else if c == "e" || c == "E" {
+            if exponent || digits == 0 { return false; }
+            exponent = true;
+        } else if c == "-" || c == "+" {
+            if i > 0 && previous != "e" && previous != "E" { return false; }
+        } else if c == "x" || c == "X" {
+            if i != 1 || previous != "0" { return false; }
+            hex = true;
+            digits = 0;
+        } else {
+            return false;
+        }
+        previous = c;
+        i += 1;
+    }
+    if digits == 0 { return false; }
+    if hex {
+        vi.i = value;
+        x = vi;
+        return true;
+    }
+    if dots == 0 && !exponent {
+        // the game parses the int for us, and refuses one that does not fit
+        let r = run_command(f"scoreboard players set #lua_number lua {s}");
+        if let Ok(n) = r {
+            vi.i = n;
+            x = vi;
+            return true;
+        }
+    }
+    x = Val { t: 3, i: 0, s: "" };
+    let r2 = run_command(f"data modify storage lua:globals state__x.s set value {s}f");
+    return r2.is_ok();
+}
+
+/// `tostring(v)` for everything but the message of an error.
+pub fn to_text(v: Val) -> str {
+    let kind = v.t;
+    if kind == T_STR { return v.s; }
+    if kind == T_INT { return f"{v.i}"; }
+    if kind == T_NIL { return "nil"; }
+    if kind == T_BOOL {
+        if v.i == 1 { return "true"; }
+        return "false";
+    }
+    if kind == T_FLOAT {
+        // the game writes `2.5f`; drop the f
+        rest = v.s;
+        number = "";
+        run_command("data modify storage lua:globals text__number set string storage lua:globals text__rest 0 -1");
+        return number;
+    }
+    if kind == T_TABLE { return f"table: {v.i}"; }
+    if kind == T_NATIVE { return f"function: builtin: {v.i}"; }
+    return f"function: {v.i}";
+}
+
+pub fn type_name(kind: int) -> str {
+    if kind == T_NIL { return "nil"; }
+    if kind == T_BOOL { return "boolean"; }
+    if kind == T_INT || kind == T_FLOAT { return "number"; }
+    if kind == T_STR { return "string"; }
+    if kind == T_TABLE { return "table"; }
+    return "function";
+}
