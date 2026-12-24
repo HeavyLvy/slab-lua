@@ -18,7 +18,7 @@ print("built some stairs")
 
 ## Try it
 
-1. Download `lua.zip` from the [latest release](https://github.com/HeavyLvy/slab-lua/releases/latest).
+1. Download `lua.zip` from the [latest release](https://github.com/HeavyLvy/slab-lua/releases/latest). Release 0.1.0 is for Minecraft 26.3; for 26.4, [build it](#build-it) yourself.
 2. Put it in your world's `datapacks` folder. Leave it zipped.
 3. Open the world with cheats on (or `/reload`), and run `/function lua:editor`.
 
