@@ -1,6 +1,6 @@
 # Lua inside Minecraft
 
-A Lua interpreter that runs in vanilla Minecraft Java 26.3. No mods and no server plugins: the lexer, the compiler and the virtual machine are all Minecraft commands, in one data pack.
+A Lua interpreter that runs in vanilla Minecraft Java 26.3 and 26.4. No mods and no server plugins: the lexer, the compiler and the virtual machine are all Minecraft commands, in one data pack.
 
 [![Watch the demo: Lua running inside Minecraft](https://i.ytimg.com/vi/AfAEGDoBuHc/maxresdefault.jpg)](https://www.youtube.com/watch?v=AfAEGDoBuHc)
 
@@ -102,17 +102,18 @@ Things to know before changing it:
 ## Build it
 
 ```text
-slab build --zip                                             # build/lua.zip
-slab build -o "<minecraft folder>/saves/<world>/datapacks/lua"  # straight into a world
+slab build --zip                    # build/26.4/lua.zip, for the newest version in Slab.toml
+slab build --all --zip              # one for each version: build/26.3/lua.zip, build/26.4/lua.zip
+slab build --minecraft 26.3 -o "<minecraft folder>/saves/<world>/datapacks/lua"  # straight into a world
 ```
 
 ## Tests
 
-You need [slab](https://heavylvy.github.io/slab/guide/getting-started.html) 0.2 or newer, Java 25 or newer, Python and `lua5.4`. Every `tests/*.lua` runs in a real Minecraft server, and its output is compared with that of `lua5.4`. After adding or changing one:
+You need [slab](https://heavylvy.github.io/slab/guide/getting-started.html) 0.3 or newer, Java 25 or newer, Python and `lua5.4`. Every `tests/*.lua` runs in a real Minecraft server, and its output is compared with that of `lua5.4`. After adding or changing one:
 
 ```text
 python3 tools/make_tests.py
-slab test --accept-eula         # downloads Minecraft's server; add --java PATH if `java` is older
+slab test --accept-eula --all   # on 26.3 and 26.4; downloads the servers; add --java PATH if `java` is older
 ```
 
 ## About

@@ -98,7 +98,7 @@ fn read_name() {
         }
     }
     cut(start_at, here());
-    let keyword = run_command(f"data get storage lua:globals state__keywords.\"{word}\"");
+    let keyword = /data get storage lua:globals state__keywords."$(word)";
     if let Ok(k) = keyword {
         add(k);
         return;

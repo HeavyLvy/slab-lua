@@ -21,7 +21,7 @@ global status_line: str = "";
 fn setup() {
     init_tables();
     if running == 1 { fail("stopped by a reload"); }
-    run_command("tellraw @a [{text:\"Lua: \",color:\"gold\"},{text:\"[write Lua]\",color:\"green\",click_event:{action:\"run_command\",command:\"function lua:editor\"}},{text:\" or /function lua:editor\",color:\"gray\"}]");
+    /tellraw @a [{text:"Lua: ",color:"gold"},{text:"[write Lua]",color:"green",click_event:{action:"run_command",command:"function lua:editor"}},{text:" or /function lua:editor",color:"gray"}];
 }
 
 #[tick]
@@ -54,10 +54,10 @@ fn stop() {
 fn status() {
     status_line = text::escaped(runner::status(), 0);
     if running == 1 {
-        run_command("tellraw @s [{text:\"Lua: \",color:\"gold\"},{nbt:\"status_line\",storage:\"lua:globals\",color:\"white\"},{text:\" [stop]\",color:\"red\",click_event:{action:\"run_command\",command:\"function lua:stop\"}},{text:\" [edit]\",color:\"green\",click_event:{action:\"run_command\",command:\"function lua:editor\"}}]");
+        /tellraw @s [{text:"Lua: ",color:"gold"},{nbt:"status_line",storage:"lua:globals",color:"white"},{text:" [stop]",color:"red",click_event:{action:"run_command",command:"function lua:stop"}},{text:" [edit]",color:"green",click_event:{action:"run_command",command:"function lua:editor"}}];
         return;
     }
-    run_command("tellraw @s [{text:\"Lua: \",color:\"gold\"},{nbt:\"status_line\",storage:\"lua:globals\",color:\"white\"},{text:\" [run]\",color:\"aqua\",click_event:{action:\"run_command\",command:\"function lua:run\"}},{text:\" [edit]\",color:\"green\",click_event:{action:\"run_command\",command:\"function lua:editor\"}}]");
+    /tellraw @s [{text:"Lua: ",color:"gold"},{nbt:"status_line",storage:"lua:globals",color:"white"},{text:" [run]",color:"aqua",click_event:{action:"run_command",command:"function lua:run"}},{text:" [edit]",color:"green",click_event:{action:"run_command",command:"function lua:editor"}}];
 }
 
 /// Run a small example.

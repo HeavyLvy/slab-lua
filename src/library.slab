@@ -141,7 +141,7 @@ pub fn begin() {
     heap = LIBRARY;
     gvals = GLOBAL_VALUES;
     walks = [];
-    run_command("data modify storage lua:globals state__heap[1].e append value {k:{t:4,i:0,s:\"pi\"},v:{t:3,i:0,s:3.1415927f}}");
+    /data modify storage lua:globals state__heap[1].e append value {k:{t:4,i:0,s:"pi"},v:{t:3,i:0,s:3.1415927f}};
 }
 
 // --- helpers ------------------------------------------------------------------------------------
@@ -285,7 +285,7 @@ fn lua_pairs() {
     if id < 0 { return; }
     let place = walks.len();
     walks.push(Walk { id: id, n: 0, ks: [] });
-    run_command(f"data modify storage lua:globals library__walks[-1].ks append from storage lua:globals state__heap[{id}].e[].k");
+    /data modify storage lua:globals library__walks[-1].ks append from storage lua:globals state__heap[$(id)].e[].k;
     give(Val { t: T_NATIVE, i: F_PAIRS_STEP, s: "" });
     give(Val { t: T_BOX, i: place, s: "" });
     give(NIL);
@@ -405,7 +405,7 @@ fn math_call(id: int) {
     if !number_arg(0) { return; }
     if id == F_MATH_FLOOR { give_int(numbers::floor_of(x)); return; }
     if id == F_MATH_CEIL {
-        if x.t == T_FLOAT { x.i = 0 - run_command("data get storage lua:globals state__x.s -1").unwrap_or(0); }
+        if x.t == T_FLOAT { let r = /data get storage lua:globals state__x.s -1; x.i = 0 - r.unwrap_or(0); }
         give_int(x.i);
         return;
     }

@@ -55,7 +55,7 @@ fn new_program_replaces_the_old() {
 /// A program given by hand: here with quotes, backslashes and two lines.
 #[test]
 fn input_is_picked_up() {
-    let r = run_command("data modify storage lua:globals input set value \"print(\\\"a\\\\\\\\b\\\")\\nprint('it\\\\'s')\"");
+    let r = /data modify storage lua:globals input set value "print(\"a\\\\b\")\nprint('it\\'s')";
     assert(r.is_ok(), "input set");
     wait(20);
     check_error("");
@@ -67,7 +67,8 @@ fn input_is_picked_up() {
 global original: str = "";
 global copy: str = "";
 
-/// Put `original` between quotes in a command, as the editor does, and see if it comes out the same.
+/// Put `original` between quotes in a command run from an f-string, as the editor does, and see if it
+/// comes out the same.
 fn check_round_trip() {
     let pasted = text::escaped(original, 2);
     copy = "";
@@ -93,17 +94,17 @@ fn text_survives_the_editor() {
 /// The buttons: save keeps the text without running it, run runs it, stop stops it.
 #[test]
 fn editor_buttons_work() {
-    run_command("data modify storage lua:globals textbox__request set value {what:1,code:\"while true do x = \\\"\\\\\\\"\\\" end\"}");
+    /data modify storage lua:globals textbox__request set value {what:1,code:"while true do x = \"\\\"\" end"};
     wait(5);
     assert(running == 0, "saving does not run");
     assert(runner::status() == "Not running", "status before the first run");
-    run_command("data modify storage lua:globals textbox__request set value {what:2,code:\"while true do x = \\\"\\\\\\\"\\\" end\"}");
+    /data modify storage lua:globals textbox__request set value {what:2,code:"while true do x = \"\\\"\" end"};
     wait(45);
     assert(running == 1, "running");
     let status = runner::status();
     say(f"STATUS {status}");
     assert(status == "Running for 2.2 s, now on line 1", "status while running");
-    run_command("data modify storage lua:globals textbox__request set value {what:3,code:\"print(2)\"}");
+    /data modify storage lua:globals textbox__request set value {what:3,code:"print(2)"};
     wait(5);
     assert(running == 0, "stopped");
     check_error("stopped");

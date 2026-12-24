@@ -39,7 +39,7 @@ fn answer(what: int) {
     save(request.code);
     if what == RUN { run_draft(); }
     if what == STOP { runner::stop(); }
-    if what == SAVE { run_command("title @a[tag=lua.runner] actionbar \"Lua saved\""); }
+    if what == SAVE { /title @a[tag=lua.runner] actionbar "Lua saved"; }
 }
 
 pub fn save(program: str) {

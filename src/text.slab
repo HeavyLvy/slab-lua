@@ -22,7 +22,7 @@ pub fn slice(s: str, from: int, to: int) -> str {
 
 /// The code of a character, or 63 (`?`) when it is not ASCII.
 pub fn code_of(c: str) -> int {
-    let r = run_command(f"data get storage lua:globals state__char_code.\"{c}\"");
+    let r = /data get storage lua:globals state__char_code."$(c)";
     return r.unwrap_or(63);
 }
 
@@ -35,7 +35,7 @@ pub fn char_of(code_point: int) -> str {
 
 /// 1 letter or `_`, 2 digit, 40 and up the token of a one-character symbol, 0 anything else.
 pub fn class_of(c: str) -> int {
-    let r = run_command(f"data get storage lua:globals state__char_class.\"{c}\"");
+    let r = /data get storage lua:globals state__char_class."$(c)";
     return r.unwrap_or(0);
 }
 
@@ -84,13 +84,13 @@ pub fn show(line: str) {
     if out.len() > 100 { out.remove(0); }
     if !has_quotes { print(line); return; }
     split(line, "\"", "\\");
-    run_command("tellraw @a {nbt:\"text__pieces[]\",storage:\"lua:globals\",separator:\"\"}");
+    /tellraw @a {nbt:"text__pieces[]",storage:"lua:globals",separator:""};
 }
 
 /// Show the error that stopped the program, in red.
 pub fn show_error() {
     split(err, "\"", "\\");
-    run_command("tellraw @a {nbt:\"text__pieces[]\",storage:\"lua:globals\",separator:\"\",color:\"red\"}");
+    /tellraw @a {nbt:"text__pieces[]",storage:"lua:globals",separator:"",color:"red"};
 }
 
 /// A quote and a backslash, escaped 0 to 5 times.
@@ -185,7 +185,7 @@ pub fn to_number(s: str) -> bool {
         }
     }
     x = Val { t: 3, i: 0, s: "" };
-    let r = run_command(f"data modify storage lua:globals state__x.s set value {s}f");
+    let r = /data modify storage lua:globals state__x.s set value $(s)f;
     return r.is_ok();
 }
 

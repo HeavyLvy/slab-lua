@@ -242,7 +242,7 @@ fn push_close() {
 }
 
 fn global_index(name: str) -> int {
-    let known = run_command(f"data get storage lua:globals state__gnames[{{n:\"{name}\"}}].x");
+    let known = /data get storage lua:globals state__gnames[{n:"$(name)"}].x;
     if let Ok(index) = known { return index; }
     let index2 = gnames.len();
     gnames.push(GlobalName { n: name, x: index2 });
@@ -266,7 +266,7 @@ fn capture() -> int {
     let mut inside = false;
     for f in fn_stack {
         if inside {
-            let known = run_command(f"data get storage lua:globals parser__upvs[{{f:{f},v:{number}}}].x");
+            let known = /data get storage lua:globals parser__upvs[{f:$(f),v:$(number)}].x;
             if let Ok(have) = known {
                 index = have;
             } else {
@@ -285,7 +285,7 @@ fn capture() -> int {
 fn emit_get(name: str) {
     found = NO_VAR;
     // of several matches the game copies the last, which is the innermost
-    run_command(f"data modify storage lua:globals parser__found set from storage lua:globals parser__vars[{{n:\"{name}\"}}]");
+    /data modify storage lua:globals parser__found set from storage lua:globals parser__vars[{n:"$(name)"}];
     kv = Val { t: T_STR, i: 0, s: name };
     kind = E_PLACE;
     if found.x < 0 {
