@@ -29,11 +29,10 @@ fn next() {
         left = -1;
         return;
     }
-    run_command("data modify storage lua:globals lexer__ch set string storage lua:globals lexer__rest 0 1");
+    ch = rest[0..1];
     left -= 1;
     spent += 1;
-    if left == 0 { rest = ""; return; }
-    run_command("data modify storage lua:globals lexer__rest set string storage lua:globals lexer__rest 1");
+    rest = rest[1..];
 }
 
 /// The position of `ch` in the source.
@@ -43,10 +42,7 @@ fn here() -> int {
 
 /// `word = src[from..to]`
 fn cut(from: int, to: int) {
-    word = "";
-    if to > from {
-        run_command(f"data modify storage lua:globals lexer__word set string storage lua:globals state__src {from} {to}");
-    }
+    word = src[from..to];
 }
 
 fn fail_here(msg: str) {
@@ -102,7 +98,7 @@ fn read_name() {
         }
     }
     cut(start_at, here());
-    let keyword = run_command(f"data get storage lua:globals state__keywords.\"{word}\"");
+    let keyword = /data get storage lua:globals state__keywords."$(word)";
     if let Ok(k) = keyword {
         add(k);
         return;

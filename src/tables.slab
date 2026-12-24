@@ -18,8 +18,8 @@ fn key_filter() -> str {
 /// A float key with a whole value is the same key as the int.
 fn normalize_key() {
     if y.t == T_FLOAT {
-        let whole = run_command("data get storage lua:globals state__y.s");
-        let above = run_command("data get storage lua:globals state__y.s -1");
+        let whole = /data get storage lua:globals state__y.s;
+        let above = /data get storage lua:globals state__y.s -1;
         let n = whole.unwrap_or(0);
         if above.unwrap_or(1) == 0 - n {
             vi.i = n;
@@ -39,10 +39,10 @@ pub fn get(id: int) {
             if x.t != T_NIL { return; }
         }
         if y.t == T_NIL { return; }
-        run_command(f"data modify storage lua:globals state__x set from storage lua:globals state__heap[{id}].e[{key_filter()}].v");
+        /data modify storage lua:globals state__x set from storage lua:globals state__heap[$(id)].e[$(key_filter())].v;
         return;
     }
-    run_command(f"data modify storage lua:globals state__x set from storage lua:globals state__heap[{id}].e[{{k:{{t:4,i:0,s:\"{y.s}\"}}}}].v");
+    /data modify storage lua:globals state__x set from storage lua:globals state__heap[$(id)].e[{k:{t:4,i:0,s:"$(y.s)"}}].v;
 }
 
 /// `heap[id][y] = z`
@@ -70,22 +70,22 @@ pub fn set(id: int) {
     }
     if y.t == T_STR {
         if z.t == T_NIL {
-            run_command(f"data remove storage lua:globals state__heap[{id}].e[{{k:{{t:4,i:0,s:\"{y.s}\"}}}}]");
+            /data remove storage lua:globals state__heap[$(id)].e[{k:{t:4,i:0,s:"$(y.s)"}}];
             return;
         }
-        run_command(f"data modify storage lua:globals state__heap[{id}].e[{{k:{{t:4,i:0,s:\"{y.s}\"}}}}].v set from storage lua:globals state__z");
+        /data modify storage lua:globals state__heap[$(id)].e[{k:{t:4,i:0,s:"$(y.s)"}}].v set from storage lua:globals state__z;
         return;
     }
     if z.t == T_NIL {
-        run_command(f"data remove storage lua:globals state__heap[{id}].e[{key_filter()}]");
+        /data remove storage lua:globals state__heap[$(id)].e[$(key_filter())];
         return;
     }
-    run_command(f"data modify storage lua:globals state__heap[{id}].e[{key_filter()}].v set from storage lua:globals state__z");
+    /data modify storage lua:globals state__heap[$(id)].e[$(key_filter())].v set from storage lua:globals state__z;
 }
 
 /// Add `z` at the end of the list part.
 pub fn append(id: int) {
-    run_command(f"data modify storage lua:globals state__heap[{id}].a append from storage lua:globals state__z");
+    heap[id].a.push(z);
 }
 
 /// Remove the nils at the end of the list part.
@@ -93,7 +93,7 @@ fn trim(id: int) {
     let mut size = heap[id].a.len();
     while size > 0 {
         if heap[id].a[size - 1].t == T_NIL {
-            run_command(f"data remove storage lua:globals state__heap[{id}].a[-1]");
+            heap[id].a.pop();
             size -= 1;
         } else {
             size = 0;
@@ -107,11 +107,11 @@ fn migrate(id: int, first: int) {
     let mut more = true;
     while more {
         z = NIL;
-        run_command(f"data modify storage lua:globals state__z set from storage lua:globals state__heap[{id}].e[{{k:{{t:2,i:{key},s:\"\"}}}}].v");
+        /data modify storage lua:globals state__z set from storage lua:globals state__heap[$(id)].e[{k:{t:2,i:$(key),s:""}}].v;
         more = z.t != T_NIL;
         if more {
             append(id);
-            run_command(f"data remove storage lua:globals state__heap[{id}].e[{{k:{{t:2,i:{key},s:\"\"}}}}]");
+            /data remove storage lua:globals state__heap[$(id)].e[{k:{t:2,i:$(key),s:""}}];
             key += 1;
         }
     }

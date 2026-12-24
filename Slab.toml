@@ -2,10 +2,14 @@
 name = "lua"
 version = "0.1.0"
 description = "Lua inside Minecraft, made with slab"
-minecraft = "26.3"
+minecraft = ["26.3", "26.4"]
 
 [build]
 # One slice of the interpreter per tick; it does its own pacing (src/runner.slab).
 task-budget = 1000
 # A slice can be more than the usual 65536 commands.
 command-limit = 1000000
+
+[lint]
+# Decimals and lookups by key still go through raw commands: slab has no floats or maps yet.
+own-storage = "off"
