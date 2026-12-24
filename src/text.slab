@@ -11,19 +11,13 @@ pub const BACKSLASH: str = "";
 
 global rest: str = "";
 global one: str = "";
-global piece: str = "";
 global pieces: list<str> = [];
 global joined: list<str> = [];
-global number: str = "";
 
 /// `s[from..to]`, counting from 0.
 pub fn slice(s: str, from: int, to: int) -> str {
     spent += 1;
-    if to <= from { return ""; }
-    rest = s;
-    piece = "";
-    run_command(f"data modify storage lua:globals text__piece set string storage lua:globals text__rest {from} {to}");
-    return piece;
+    return s[from..to];
 }
 
 /// The code of a character, or 63 (`?`) when it is not ASCII.
@@ -48,9 +42,8 @@ pub fn class_of(c: str) -> int {
 /// Take the first character off `rest` into `one`.
 fn take() {
     spent += 1;
-    run_command("data modify storage lua:globals text__one set string storage lua:globals text__rest 0 1");
-    if rest.len() == 1 { rest = ""; return; }
-    run_command("data modify storage lua:globals text__rest set string storage lua:globals text__rest 1");
+    one = rest[0..1];
+    rest = rest[1..];
 }
 
 /// Split into `pieces` around quotes and backslashes (stand-ins or real ones); each becomes a piece
@@ -88,7 +81,7 @@ fn split(s: str, quote: str, backslash: str) {
 /// Print a line in chat and remember it in `out`.
 pub fn show(line: str) {
     out.push(line);
-    if out.len() > 100 { run_command("data remove storage lua:globals state__out[0]"); }
+    if out.len() > 100 { out.remove(0); }
     if !has_quotes { print(line); return; }
     split(line, "\"", "\\");
     run_command("tellraw @a {nbt:\"text__pieces[]\",storage:\"lua:globals\",separator:\"\"}");
@@ -126,7 +119,7 @@ fn join_groups() {
     while pieces.len() % 32 != 0 { pieces.push(""); }
     while pieces.len() > 0 {
         joined.push(f"{pieces[0]}{pieces[1]}{pieces[2]}{pieces[3]}{pieces[4]}{pieces[5]}{pieces[6]}{pieces[7]}{pieces[8]}{pieces[9]}{pieces[10]}{pieces[11]}{pieces[12]}{pieces[13]}{pieces[14]}{pieces[15]}{pieces[16]}{pieces[17]}{pieces[18]}{pieces[19]}{pieces[20]}{pieces[21]}{pieces[22]}{pieces[23]}{pieces[24]}{pieces[25]}{pieces[26]}{pieces[27]}{pieces[28]}{pieces[29]}{pieces[30]}{pieces[31]}");
-        for _i in 0..32 { run_command("data remove storage lua:globals text__pieces[0]"); }
+        for _i in 0..32 { pieces.remove(0); }
     }
     pieces = joined;
 }
@@ -185,17 +178,15 @@ pub fn to_number(s: str) -> bool {
         return true;
     }
     if dots == 0 && !exponent {
-        // the game parses the int for us, and refuses one that does not fit
-        let r = run_command(f"scoreboard players set #lua_number lua {s}");
-        if let Ok(n) = r {
+        if let Some(n) = s.parse_int() {
             vi.i = n;
             x = vi;
             return true;
         }
     }
     x = Val { t: 3, i: 0, s: "" };
-    let r2 = run_command(f"data modify storage lua:globals state__x.s set value {s}f");
-    return r2.is_ok();
+    let r = run_command(f"data modify storage lua:globals state__x.s set value {s}f");
+    return r.is_ok();
 }
 
 /// `tostring(v)` for everything but the message of an error.
@@ -209,11 +200,7 @@ pub fn to_text(v: Val) -> str {
         return "false";
     }
     if kind == T_FLOAT {
-        // the game writes `2.5f`; drop the f
-        rest = v.s;
-        number = "";
-        run_command("data modify storage lua:globals text__number set string storage lua:globals text__rest 0 -1");
-        return number;
+        return v.s[..-1];                      // the game writes `2.5f`; drop the f
     }
     if kind == T_TABLE { return f"table: {v.i}"; }
     if kind == T_NATIVE { return f"function: builtin: {v.i}"; }

@@ -35,10 +35,6 @@ pub fn begin() {
     while gvals.len() < gnames.len() { gvals.push(NIL); }
 }
 
-fn drop_top() {
-    run_command("data remove storage lua:globals state__stk[-1]");
-}
-
 fn error_here(msg: str) {
     fail(f"line {cur.l}: {msg}");
 }
@@ -64,7 +60,7 @@ pub fn step() {
     if o <= OP_BINK {
         if o == OP_GETL { stk.push(loc[cur.a]); return; }
         if o == OP_PUSHK { stk.push(cur.k); return; }
-        if o == OP_SETL { loc[cur.a] = stk[-1]; drop_top(); return; }
+        if o == OP_SETL { loc[cur.a] = stk[-1]; stk.pop(); return; }
         x = stk[-1];
         y = cur.k;
         numbers::arith(cur.a);
@@ -75,14 +71,14 @@ pub fn step() {
         if o == OP_CMPKJ {
             x = stk[-1];
             y = cur.k;
-            drop_top();
+            stk.pop();
             if !numbers::compare(cur.a) { pc = cur.b; }
             return;
         }
         if o == OP_GETG { stk.push(gvals[cur.a]); return; }
         if o == OP_BIN {
             y = stk[-1];
-            drop_top();
+            stk.pop();
             x = stk[-1];
             numbers::arith(cur.a);
             stk[-1] = x;
@@ -90,9 +86,9 @@ pub fn step() {
         }
         if o == OP_CMPJ {
             y = stk[-1];
-            drop_top();
+            stk.pop();
             x = stk[-1];
-            drop_top();
+            stk.pop();
             if !numbers::compare(cur.a) { pc = cur.b; }
             return;
         }
@@ -105,7 +101,7 @@ pub fn step() {
         }
         if o == OP_GETINDEX {
             y = stk[-1];
-            drop_top();
+            stk.pop();
             x = stk[-1];
             index();
             stk[-1] = x;
@@ -118,27 +114,27 @@ pub fn step() {
         if o == OP_JMP { pc = cur.b; return; }
         if o == OP_JF {
             x = stk[-1];
-            drop_top();
+            stk.pop();
             if !truthy() { pc = cur.b; }
             return;
         }
         if o == OP_FORLOOP { for_next(); return; }
-        if o == OP_SETG { gvals[cur.a] = stk[-1]; drop_top(); return; }
+        if o == OP_SETG { gvals[cur.a] = stk[-1]; stk.pop(); return; }
         if o == OP_SETFIELD {
             z = stk[-1];
-            drop_top();
+            stk.pop();
             y = cur.k;
             set_index();
-            drop_top();
+            stk.pop();
             return;
         }
         if o == OP_SETINDEX {
             z = stk[-1];
-            drop_top();
+            stk.pop();
             y = stk[-1];
-            drop_top();
+            stk.pop();
             set_index();
-            drop_top();
+            stk.pop();
             return;
         }
         give_back(cur.a);
@@ -153,32 +149,32 @@ pub fn step() {
 
 fn step_values(o: int) {
     if o <= OP_CMPK {
-        if o == OP_CMP { y = stk[-1]; drop_top(); } else { y = cur.k; }
+        if o == OP_CMP { y = stk[-1]; stk.pop(); } else { y = cur.k; }
         x = stk[-1];
         if numbers::compare(cur.a) { stk[-1] = TRUE_V; } else { stk[-1] = FALSE_V; }
         return;
     }
     if o == OP_JAND {
         x = stk[-1];
-        if truthy() { drop_top(); } else { pc = cur.b; }
+        if truthy() { stk.pop(); } else { pc = cur.b; }
         return;
     }
     if o == OP_JOR {
         x = stk[-1];
-        if truthy() { pc = cur.b; } else { drop_top(); }
+        if truthy() { pc = cur.b; } else { stk.pop(); }
         return;
     }
     if o == OP_GETB { stk.push(cells[loc[cur.a].i]); return; }
-    if o == OP_SETB { cells[loc[cur.a].i] = stk[-1]; drop_top(); return; }
+    if o == OP_SETB { cells[loc[cur.a].i] = stk[-1]; stk.pop(); return; }
     if o == OP_DECLB {
         box.i = cells.len();
         cells.push(stk[-1]);
         loc[cur.a] = box;
-        drop_top();
+        stk.pop();
         return;
     }
     if o == OP_GETU { stk.push(cells[ups[cur.a]]); return; }
-    if o == OP_SETU { cells[ups[cur.a]] = stk[-1]; drop_top(); return; }
+    if o == OP_SETU { cells[ups[cur.a]] = stk[-1]; stk.pop(); return; }
     if o == OP_SELF {
         z = stk[-1];
         y = cur.k;
@@ -199,7 +195,7 @@ fn step_rest(o: int) {
         if o == OP_NEWTABLE { stk.push(Val { t: T_TABLE, i: tables::create(), s: "" }); return; }
         if o == OP_SETITEM {
             z = stk[-1];
-            drop_top();
+            stk.pop();
             vi.i = cur.a;
             y = vi;
             tables::set(stk[-1].i);
@@ -215,14 +211,14 @@ fn step_rest(o: int) {
                 y = vi;
                 tables::set(id);
             }
-            while n > 0 { drop_top(); n -= 1; }
+            while n > 0 { stk.pop(); n -= 1; }
             return;
         }
         if o == OP_SETKV {
             z = stk[-1];
-            drop_top();
+            stk.pop();
             y = stk[-1];
-            drop_top();
+            stk.pop();
             tables::set(stk[-1].i);
             return;
         }
@@ -244,11 +240,11 @@ fn step_rest(o: int) {
     if o == OP_TFORPREP {
         lp.f = 2;
         lp.z = stk[-1];
-        drop_top();
+        stk.pop();
         lp.y = stk[-1];
-        drop_top();
+        stk.pop();
         lp.x = stk[-1];
-        drop_top();
+        stk.pop();
         lps.push(lp);
         pc = cur.b;
         return;
@@ -268,18 +264,18 @@ fn step_rest(o: int) {
             pc = cur.b;
             return;
         }
-        for _i in 0..n { drop_top(); }
+        for _i in 0..n { stk.pop(); }
         return;
     }
-    if o == OP_POPLOOP { run_command("data remove storage lua:globals state__lps[-1]"); return; }
-    if o == OP_POP { for _i in 0..cur.a { drop_top(); } return; }
+    if o == OP_POPLOOP { lps.pop(); return; }
+    if o == OP_POP { for _i in 0..cur.a { stk.pop(); } return; }
     if o == OP_STASH {
-        for _i in 0..cur.a { stash.push(stk[-1]); drop_top(); }
+        for _i in 0..cur.a { stash.push(stk[-1]); stk.pop(); }
         return;
     }
     // OP_UNSTASH: the last value was moved first
     stk.push(stash[0]);
-    run_command("data remove storage lua:globals vm__stash[0]");
+    stash.remove(0);
 }
 
 // --- tables -------------------------------------------------------------------------------------
@@ -305,7 +301,7 @@ fn set_index() {
 /// Leave exactly `want` of the `nres` values on top of the stack (-1: leave them all).
 fn adjust(want: int) {
     if want < 0 || want == nres { return; }
-    while nres > want { drop_top(); nres -= 1; }
+    while nres > want { stk.pop(); nres -= 1; }
     while nres < want { stk.push(NIL); nres += 1; }
 }
 
@@ -313,18 +309,18 @@ fn adjust(want: int) {
 fn call(n: int, want: int) {
     args = [];
     for _i in 0..n {
-        run_command("data modify storage lua:globals state__args prepend from storage lua:globals state__stk[-1]");
-        drop_top();
+        args.insert(0, stk[-1]);
+        stk.pop();
     }
     let kind = stk[-1].t;
     let id = stk[-1].i;
     if kind == T_FUNC {
-        drop_top();
+        stk.pop();
         enter(id, n, want);
         return;
     }
     if kind == T_NATIVE {
-        drop_top();
+        stk.pop();
         nres = 0;
         library::call(id, n);
         adjust(want);
@@ -355,12 +351,12 @@ fn enter(id: int, n: int, want: int) {
     if have > params {
         let keep = fc.va == 1;
         while have > params {
-            if keep { run_command("data modify storage lua:globals state__va prepend from storage lua:globals state__loc[-1]"); }
-            run_command("data remove storage lua:globals state__loc[-1]");
+            if keep { va.insert(0, loc[-1]); }
+            loc.pop();
             have -= 1;
         }
     }
-    run_command("data modify storage lua:globals state__loc append from storage lua:globals vm__fc.pad[]");
+    loc.extend(fc.pad);
     if fc.boxed.len() > 0 {
         for slot in fc.boxed {
             box.i = cells.len();
@@ -379,7 +375,7 @@ fn give_back(n: int) {
     }
     depth -= 1;
     fr = frames[-1];
-    run_command("data remove storage lua:globals state__frames[-1]");
+    frames.pop();
     pc = fr.pc;
     loc = fr.loc;
     ups = fr.ups;
@@ -402,7 +398,7 @@ fn closure() {
 
 fn varargs(want: int) {
     nres = va.len();
-    run_command("data modify storage lua:globals state__stk append from storage lua:globals state__va[]");
+    stk.extend(va);
     adjust(want);
 }
 
@@ -410,9 +406,9 @@ fn varargs(want: int) {
 
 fn for_begin() {
     z = stk[-1];
-    drop_top();
+    stk.pop();
     y = stk[-1];
-    drop_top();
+    stk.pop();
     x = stk[-1];
     lp.x = x;
     lp.y = y;
@@ -441,7 +437,7 @@ fn for_begin() {
     }
     lps.push(lp);
     if !go {
-        drop_top();
+        stk.pop();
         pc = cur.b;
     }
 }

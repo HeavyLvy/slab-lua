@@ -85,7 +85,7 @@ pub fn set(id: int) {
 
 /// Add `z` at the end of the list part.
 pub fn append(id: int) {
-    run_command(f"data modify storage lua:globals state__heap[{id}].a append from storage lua:globals state__z");
+    heap[id].a.push(z);
 }
 
 /// Remove the nils at the end of the list part.
@@ -93,7 +93,7 @@ fn trim(id: int) {
     let mut size = heap[id].a.len();
     while size > 0 {
         if heap[id].a[size - 1].t == T_NIL {
-            run_command(f"data remove storage lua:globals state__heap[{id}].a[-1]");
+            heap[id].a.pop();
             size -= 1;
         } else {
             size = 0;

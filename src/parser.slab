@@ -100,7 +100,6 @@ global el_open: bool = false;                  // whether its last value is E_OP
 global vars: list<Var> = [];                   // visible variables, innermost last
 global nv: int = 0;
 global found: Var = Var { n: "", x: -1, f: -1, p: 0 };
-global fresh: Var = Var { n: "", x: -1, f: -1, p: 0 };
 global nvid: int = 0;
 global var_slot: list<int> = [];               // per variable number
 global var_boxed: list<int> = [];
@@ -142,7 +141,7 @@ fn push_expr() {
 fn advance() {
     if toks.len() > 0 {
         tok = toks[0];
-        run_command("data remove storage lua:globals state__toks[0]");
+        toks.remove(0);
         tk = tok.k;
         done_line = tl;
         tl = tok.l;
@@ -186,7 +185,7 @@ fn emit(o: int, a: int, b: int) {
 }
 
 fn drop_last() {
-    run_command("data remove storage lua:globals state__code[-1]");
+    code.pop();
     cn -= 1;
 }
 
@@ -222,8 +221,7 @@ fn declare(name: str, param: int) -> int {
     nvid += 1;
     var_slot.push(fslot);
     var_boxed.push(0);
-    fresh = Var { n: name, x: number, f: fp, p: param };
-    run_command("data modify storage lua:globals parser__vars append from storage lua:globals parser__fresh");
+    vars.push(Var { n: name, x: number, f: fp, p: param });
     nv += 1;
     fslot += 1;
     if fslot > fmax { fmax = fslot; }
@@ -232,7 +230,7 @@ fn declare(name: str, param: int) -> int {
 
 fn close_scope(count: int, slot: int) {
     while nv > count {
-        run_command("data remove storage lua:globals parser__vars[-1]");
+        vars.pop();
         nv -= 1;
     }
     fslot = slot;
@@ -260,7 +258,7 @@ fn capture() -> int {
     if var_boxed[number] == 0 {
         var_boxed[number] = 1;
         if found.p == 1 {
-            run_command(f"data modify storage lua:globals state__protos[{owner}].boxed append value {slot}");
+            protos[owner].boxed.push(slot);
         }
     }
     let mut from = slot;                       // where the enclosing function has it
@@ -275,7 +273,7 @@ fn capture() -> int {
                 index = protos[f].nu;
                 protos[f].nu = index + 1;
                 upvs.push(Upv { f: f, v: number, x: index });
-                run_command(f"data modify storage lua:globals state__protos[{f}].caps append value {from}");
+                protos[f].caps.push(from);
             }
             from = -1 - index;
         }
@@ -312,7 +310,7 @@ fn to_target() {
 /// Assign the top of the stack to the last target.
 fn emit_set() {
     let place = targets[-1];
-    run_command("data remove storage lua:globals parser__targets[-1]");
+    targets.pop();
     let mut o = OP_SETG;
     if place.o == OP_GETL { o = OP_SETL; }
     if place.o == OP_GETU { o = OP_SETU; }
@@ -382,7 +380,7 @@ pub fn begin() {
 pub fn step() -> bool {
     if running == 0 || work.len() == 0 { return false; }
     todo = work[-1];
-    run_command("data remove storage lua:globals parser__work[-1]");
+    work.pop();
     let s = todo.s;
     if s < S_IDXEND {
         if s < S_EMIT {
@@ -596,7 +594,7 @@ fn declare_names(n: int) {
     while j > 0 {
         j -= 1;
         emit(OP_DECL, first + j, 0);
-        run_command("data remove storage lua:globals parser__names[-1]");
+        names.pop();
     }
 }
 
@@ -673,7 +671,7 @@ fn end_if(first_jump: int) {
     expect(K_END, "end");
     while if_jumps.len() > first_jump {
         patch(if_jumps[-1]);
-        run_command("data remove storage lua:globals parser__if_jumps[-1]");
+        if_jumps.pop();
     }
 }
 
@@ -681,7 +679,7 @@ fn patch_breaks(first_break: int) {
     loop_depth -= 1;
     while breaks.len() > first_break {
         patch(breaks[-1]);
-        run_command("data remove storage lua:globals parser__breaks[-1]");
+        breaks.pop();
     }
 }
 
@@ -805,7 +803,7 @@ fn end_function() {
     close_scope(todo.a, todo.b);
     fmax = todo.c;
     loop_depth = todo.d;
-    run_command("data remove storage lua:globals parser__fn_stack[-1]");
+    fn_stack.pop();
     fp = fn_stack[-1];
     kind = E_OTHER;
 }
@@ -988,7 +986,7 @@ fn call_args(extra: int) {
 
 fn emit_call(extra: int, line: int) {
     kv = callees[-1];
-    run_command("data remove storage lua:globals parser__callees[-1]");
+    callees.pop();
     if el_open { emit(OP_CALLM, el_n - 1 + extra, 1); } else { emit(OP_CALL, el_n + extra, 1); }
     code[-1].l = line;
     kind = E_OPEN;

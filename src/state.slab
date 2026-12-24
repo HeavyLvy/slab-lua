@@ -2,7 +2,7 @@
 //! formats, the lookup tables and all state.
 //!
 //! Some globals are also reached by raw commands as `lua:globals state__<name>` (slab has no
-//! string slicing, `prepend` or list removal), so renaming one means renaming it there too.
+//! floats and no maps), so renaming one means renaming it there too.
 
 import std::*;
 import game::*;

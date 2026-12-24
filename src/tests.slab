@@ -102,7 +102,7 @@ fn editor_buttons_work() {
     assert(running == 1, "running");
     let status = runner::status();
     say(f"STATUS {status}");
-    assert(status == "Running for 2.3 s, now on line 1", "status while running");
+    assert(status == "Running for 2.2 s, now on line 1", "status while running");
     run_command("data modify storage lua:globals textbox__request set value {what:3,code:\"print(2)\"}");
     wait(5);
     assert(running == 0, "stopped");

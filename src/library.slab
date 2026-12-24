@@ -315,7 +315,7 @@ fn pairs_step() {
     walk = walks[place];
     while walk.ks.len() > 0 {
         y = walk.ks[0];
-        run_command("data remove storage lua:globals library__walk.ks[0]");
+        walk.ks.remove(0);
         tables::get(id);
         if x.t != T_NIL {
             walk.n = -1;
@@ -325,7 +325,7 @@ fn pairs_step() {
             return;
         }
     }
-    if place == walks.len() - 1 { run_command("data remove storage lua:globals library__walks[-1]"); }
+    if place == walks.len() - 1 { walks.pop(); }
     give(NIL);
 }
 
@@ -450,7 +450,7 @@ fn math_call(id: int) {
 fn math_random() {
     if argc == 0 {
         // 24 bits is all a 32-bit float can hold
-        vi.i = run_command("random value 0..16777215").unwrap_or(0);
+        vi.i = random(0..16777216);
         x = vi;
         vi.i = 16777216;
         y = vi;
@@ -463,9 +463,9 @@ fn math_random() {
     if argc > 1 { low = high; high = int_arg(1); }
     if low > high { fail(f"line {cur.l}: bad argument to 'random' (interval is empty)"); return; }
     if low == high { give_int(low); return; }
-    let r = run_command(f"random value {low}..{high}");
-    if r.is_err() { fail(f"line {cur.l}: bad argument to 'random' (interval too large)"); return; }
-    give_int(r.unwrap_or(0));
+    let steps = high - low;                    // below 0 when it does not fit an int
+    if steps < 0 || steps == 2147483647 { fail(f"line {cur.l}: bad argument to 'random' (interval too large)"); return; }
+    give_int(random(low..=high));
 }
 
 // --- table --------------------------------------------------------------------------------------
@@ -486,7 +486,7 @@ fn table_insert() {
     if place < 1 || place > size + 1 { fail(f"line {cur.l}: bad argument #2 to 'insert' (position out of bounds)"); return; }
     arg(2);
     z = x;
-    run_command(f"data modify storage lua:globals state__heap[{id}].a insert {place - 1} from storage lua:globals state__z");
+    heap[id].a.insert(place - 1, z);
 }
 
 fn table_remove() {
@@ -497,7 +497,7 @@ fn table_remove() {
     if size == 0 { give(NIL); return; }
     if place < 1 || place > size { fail(f"line {cur.l}: bad argument #2 to 'remove' (position out of bounds)"); return; }
     give(heap[id].a[place - 1]);
-    run_command(f"data remove storage lua:globals state__heap[{id}].a[{place - 1}]");
+    heap[id].a.remove(place - 1);
 }
 
 fn table_concat() {
@@ -525,7 +525,7 @@ fn table_unpack() {
     if id < 0 { return; }
     if argc == 1 {
         nres = tables::length(id);
-        run_command(f"data modify storage lua:globals state__stk append from storage lua:globals state__heap[{id}].a[]");
+        stk.extend(heap[id].a);
         return;
     }
     let first = int_arg(1);
