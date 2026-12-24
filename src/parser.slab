@@ -381,85 +381,73 @@ pub fn step() -> bool {
     if running == 0 || work.len() == 0 { return false; }
     todo = work[-1];
     work.pop();
-    let s = todo.s;
-    if s < S_IDXEND {
-        if s < S_EMIT {
-            if s == S_STATS { stats(); return true; }
-            if s == S_CLOSE { close_scope(todo.a, todo.b); return true; }
-            if s == S_EXPR { expression(todo.a); return true; }
-            binary(todo.a);
-            return true;
-        }
-        if s == S_EMIT { emit_binary(todo.a, todo.b); return true; }
-        if s == S_SUFFIX { suffix(); return true; }
-        if s == S_ELNEXT { list_next(todo.a); return true; }
-        if s == S_ARGS { expect(K_RPAREN, ")"); emit_call(todo.a, todo.b); return true; }
-        if s == S_EXPRSTAT { expr_stat(todo.a); return true; }
-        assign(todo.a);
-        return true;
-    }
-    if s < S_FEND {
-        if s < S_TABLE {
-            if s == S_IDXEND { end_index(); return true; }
-            if s == S_PRIMARY { primary(); return true; }
-            if s == S_PAREN { expect(K_RPAREN, ")"); kind = E_OTHER; return true; }
-            if s == S_UN { emit_unary(todo.a); return true; }
-            if s == S_PATCH { patch(todo.a); kind = E_OTHER; return true; }
+    match todo.s {
+        S_STATS => stats(),
+        S_CLOSE => close_scope(todo.a, todo.b),
+        S_EXPR => expression(todo.a),
+        S_BIN => binary(todo.a),
+        S_EMIT => emit_binary(todo.a, todo.b),
+        S_SUFFIX => suffix(),
+        S_ELNEXT => list_next(todo.a),
+        S_ARGS => { expect(K_RPAREN, ")"); emit_call(todo.a, todo.b); }
+        S_EXPRSTAT => expr_stat(todo.a),
+        S_ASSIGN => assign(todo.a),
+        S_IDXEND => end_index(),
+        S_PRIMARY => primary(),
+        S_PAREN => { expect(K_RPAREN, ")"); kind = E_OTHER; }
+        S_UN => emit_unary(todo.a),
+        S_PATCH => { patch(todo.a); kind = E_OTHER; }
+        S_CALL1 => {
             el_n = 1;
             el_open = false;
             emit_call(todo.a, todo.b);
-            return true;
         }
-        if s == S_TABLE {
+        S_TABLE => {
             advance();
             emit(OP_NEWTABLE, 0, 0);
             push2(S_TC, 0);
-            return true;
         }
-        if s == S_TC { table_item(todo.a); return true; }
-        if s == S_TCSEP { table_separator(todo.a); return true; }
-        if s == S_TCKEY {
+        S_TC => table_item(todo.a),
+        S_TCSEP => table_separator(todo.a),
+        S_TCKEY => {
             expect(K_RBRACK, "]");
             expect(K_ASSIGN, "=");
             push_expr();
-            return true;
         }
-        if s == S_TCKV { emit(OP_SETKV, 0, 0); return true; }
-        table_value(todo.a);
-        return true;
+        S_TCKV => emit(OP_SETKV, 0, 0),
+        S_TCITEM => table_value(todo.a),
+        S_FEND => end_function(),
+        S_LOCAL => end_local(todo.a),
+        S_LFEND => emit(OP_SETL, todo.a, 0),
+        S_FSTAT => emit_set(),
+        S_RET => end_return(),
+        S_IFTHEN => if_then(todo.a),
+        S_IFNEXT => if_next(todo.a, todo.b),
+        S_IFEND => end_if(todo.a),
+        S_WHILEDO => while_do(todo.a),
+        S_WHILEEND => end_while(todo.a, todo.b, todo.c),
+        S_UNTIL => { expect(K_UNTIL, "until"); push4(S_UNTILEND, todo.a, todo.b, todo.c, todo.d); push_expr(); }
+        S_UNTILEND => end_repeat(todo.a, todo.b, todo.c, todo.d),
+        S_FORA => { expect(K_COMMA, ","); push1(S_FORB); push_expr(); }
+        S_FORB => {
+            if tk == K_COMMA { advance(); push1(S_FORC); push_expr(); return true; }
+            kv = Val { t: T_INT, i: 1, s: "" };
+            emit(OP_PUSHK, 0, 0);
+            for_body();
+        }
+        S_FORC => for_body(),
+        S_FOREND => end_for(todo.a, todo.b, todo.c),
+        S_GFOR => generic_body(todo.a),
+        S_GFEND => end_generic(todo.a, todo.b, todo.c, todo.d),
+        // S_MAINEND, the end of the program
+        _ => {
+            if tk != K_EOF { fail_near("'<eof>' expected"); return false; }
+            emit(OP_RET, 0, 0);
+            protos[0].ns = fmax;
+            return false;
+        }
     }
-    if s < S_WHILEDO {
-        if s == S_FEND { end_function(); return true; }
-        if s == S_LOCAL { end_local(todo.a); return true; }
-        if s == S_LFEND { emit(OP_SETL, todo.a, 0); return true; }
-        if s == S_FSTAT { emit_set(); return true; }
-        if s == S_RET { end_return(); return true; }
-        if s == S_IFTHEN { if_then(todo.a); return true; }
-        if s == S_IFNEXT { if_next(todo.a, todo.b); return true; }
-        end_if(todo.a);
-        return true;
-    }
-    if s == S_WHILEDO { while_do(todo.a); return true; }
-    if s == S_WHILEEND { end_while(todo.a, todo.b, todo.c); return true; }
-    if s == S_UNTIL { expect(K_UNTIL, "until"); push4(S_UNTILEND, todo.a, todo.b, todo.c, todo.d); push_expr(); return true; }
-    if s == S_UNTILEND { end_repeat(todo.a, todo.b, todo.c, todo.d); return true; }
-    if s == S_FORA { expect(K_COMMA, ","); push1(S_FORB); push_expr(); return true; }
-    if s == S_FORB {
-        if tk == K_COMMA { advance(); push1(S_FORC); push_expr(); return true; }
-        kv = Val { t: T_INT, i: 1, s: "" };
-        emit(OP_PUSHK, 0, 0);
-        for_body();
-        return true;
-    }
-    if s == S_FORC { for_body(); return true; }
-    if s == S_FOREND { end_for(todo.a, todo.b, todo.c); return true; }
-    if s == S_GFOR { generic_body(todo.a); return true; }
-    if s == S_GFEND { end_generic(todo.a, todo.b, todo.c, todo.d); return true; }
-    // the end of the program
-    if tk != K_EOF { fail_near("'<eof>' expected"); return false; }
-    emit(OP_RET, 0, 0);
-    protos[0].ns = fmax;
-    return false;
+    return true;
 }
 
 // --- statements ---------------------------------------------------------------------------------

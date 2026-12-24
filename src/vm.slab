@@ -57,151 +57,125 @@ pub fn step() {
     cur = code[pc];
     pc += 1;
     let o = cur.o;
-    if o <= OP_BINK {
-        if o == OP_GETL { stk.push(loc[cur.a]); return; }
-        if o == OP_PUSHK { stk.push(cur.k); return; }
-        if o == OP_SETL { loc[cur.a] = stk[-1]; stk.pop(); return; }
-        x = stk[-1];
-        y = cur.k;
-        numbers::arith(cur.a);
-        stk[-1] = x;
-        return;
-    }
-    if o <= OP_CALL {
-        if o == OP_CMPKJ {
+    match o {
+        OP_GETL => stk.push(loc[cur.a]),
+        OP_PUSHK => stk.push(cur.k),
+        OP_SETL => { loc[cur.a] = stk[-1]; stk.pop(); }
+        OP_BINK => {
+            x = stk[-1];
+            y = cur.k;
+            numbers::arith(cur.a);
+            stk[-1] = x;
+        }
+        OP_CMPKJ => {
             x = stk[-1];
             y = cur.k;
             stk.pop();
             if !numbers::compare(cur.a) { pc = cur.b; }
-            return;
         }
-        if o == OP_GETG { stk.push(gvals[cur.a]); return; }
-        if o == OP_BIN {
+        OP_GETG => stk.push(gvals[cur.a]),
+        OP_BIN => {
             y = stk[-1];
             stk.pop();
             x = stk[-1];
             numbers::arith(cur.a);
             stk[-1] = x;
-            return;
         }
-        if o == OP_CMPJ {
+        OP_CMPJ => {
             y = stk[-1];
             stk.pop();
             x = stk[-1];
             stk.pop();
             if !numbers::compare(cur.a) { pc = cur.b; }
-            return;
         }
-        if o == OP_GETFIELD {
+        OP_GETFIELD => {
             y = cur.k;
             x = stk[-1];
             index();
             stk[-1] = x;
-            return;
         }
-        if o == OP_GETINDEX {
+        OP_GETINDEX => {
             y = stk[-1];
             stk.pop();
             x = stk[-1];
             index();
             stk[-1] = x;
-            return;
         }
-        call(cur.a, cur.b);
-        return;
-    }
-    if o <= OP_RET {
-        if o == OP_JMP { pc = cur.b; return; }
-        if o == OP_JF {
+        OP_CALL => call(cur.a, cur.b),
+        OP_JMP => pc = cur.b,
+        OP_JF => {
             x = stk[-1];
             stk.pop();
             if !truthy() { pc = cur.b; }
-            return;
         }
-        if o == OP_FORLOOP { for_next(); return; }
-        if o == OP_SETG { gvals[cur.a] = stk[-1]; stk.pop(); return; }
-        if o == OP_SETFIELD {
+        OP_FORLOOP => for_next(),
+        OP_SETG => { gvals[cur.a] = stk[-1]; stk.pop(); }
+        OP_SETFIELD => {
             z = stk[-1];
             stk.pop();
             y = cur.k;
             set_index();
             stk.pop();
-            return;
         }
-        if o == OP_SETINDEX {
+        OP_SETINDEX => {
             z = stk[-1];
             stk.pop();
             y = stk[-1];
             stk.pop();
             set_index();
             stk.pop();
-            return;
         }
-        give_back(cur.a);
-        return;
-    }
-    if o <= OP_CLOSURE {
-        step_values(o);
-        return;
-    }
-    step_rest(o);
-}
-
-fn step_values(o: int) {
-    if o <= OP_CMPK {
-        if o == OP_CMP { y = stk[-1]; stk.pop(); } else { y = cur.k; }
-        x = stk[-1];
-        if numbers::compare(cur.a) { stk[-1] = TRUE_V; } else { stk[-1] = FALSE_V; }
-        return;
-    }
-    if o == OP_JAND {
-        x = stk[-1];
-        if truthy() { stk.pop(); } else { pc = cur.b; }
-        return;
-    }
-    if o == OP_JOR {
-        x = stk[-1];
-        if truthy() { pc = cur.b; } else { stk.pop(); }
-        return;
-    }
-    if o == OP_GETB { stk.push(cells[loc[cur.a].i]); return; }
-    if o == OP_SETB { cells[loc[cur.a].i] = stk[-1]; stk.pop(); return; }
-    if o == OP_DECLB {
-        box.i = cells.len();
-        cells.push(stk[-1]);
-        loc[cur.a] = box;
-        stk.pop();
-        return;
-    }
-    if o == OP_GETU { stk.push(cells[ups[cur.a]]); return; }
-    if o == OP_SETU { cells[ups[cur.a]] = stk[-1]; stk.pop(); return; }
-    if o == OP_SELF {
-        z = stk[-1];
-        y = cur.k;
-        x = z;
-        index();
-        stk[-1] = x;
-        stk.push(z);
-        return;
-    }
-    if o == OP_CALLM { call(cur.a + nres, cur.b); return; }
-    if o == OP_RETM { give_back(cur.a + nres); return; }
-    closure();
-}
-
-fn step_rest(o: int) {
-    if o <= OP_LEN {
-        if o == OP_VARARG { varargs(cur.b); return; }
-        if o == OP_NEWTABLE { stk.push(Val { t: T_TABLE, i: tables::create(), s: "" }); return; }
-        if o == OP_SETITEM {
+        OP_RET => give_back(cur.a),
+        OP_CMP => {
+            y = stk[-1];
+            stk.pop();
+            x = stk[-1];
+            if numbers::compare(cur.a) { stk[-1] = TRUE_V; } else { stk[-1] = FALSE_V; }
+        }
+        OP_CMPK => {
+            y = cur.k;
+            x = stk[-1];
+            if numbers::compare(cur.a) { stk[-1] = TRUE_V; } else { stk[-1] = FALSE_V; }
+        }
+        OP_JAND => {
+            x = stk[-1];
+            if truthy() { stk.pop(); } else { pc = cur.b; }
+        }
+        OP_JOR => {
+            x = stk[-1];
+            if truthy() { pc = cur.b; } else { stk.pop(); }
+        }
+        OP_GETB => stk.push(cells[loc[cur.a].i]),
+        OP_SETB => { cells[loc[cur.a].i] = stk[-1]; stk.pop(); }
+        OP_DECLB => {
+            box.i = cells.len();
+            cells.push(stk[-1]);
+            loc[cur.a] = box;
+            stk.pop();
+        }
+        OP_GETU => stk.push(cells[ups[cur.a]]),
+        OP_SETU => { cells[ups[cur.a]] = stk[-1]; stk.pop(); }
+        OP_SELF => {
+            z = stk[-1];
+            y = cur.k;
+            x = z;
+            index();
+            stk[-1] = x;
+            stk.push(z);
+        }
+        OP_CALLM => call(cur.a + nres, cur.b),
+        OP_RETM => give_back(cur.a + nres),
+        OP_CLOSURE => closure(),
+        OP_VARARG => varargs(cur.b),
+        OP_NEWTABLE => stk.push(Val { t: T_TABLE, i: tables::create(), s: "" }),
+        OP_SETITEM => {
             z = stk[-1];
             stk.pop();
             vi.i = cur.a;
             y = vi;
             tables::set(stk[-1].i);
-            return;
         }
-        if o == OP_SETITEMM {
+        OP_SETITEMM => {
             let mut n = nres;
             let first = cur.a;
             let id = stk[-1 - n].i;
@@ -212,70 +186,64 @@ fn step_rest(o: int) {
                 tables::set(id);
             }
             while n > 0 { stk.pop(); n -= 1; }
-            return;
         }
-        if o == OP_SETKV {
+        OP_SETKV => {
             z = stk[-1];
             stk.pop();
             y = stk[-1];
             stk.pop();
             tables::set(stk[-1].i);
-            return;
         }
-        x = stk[-1];
-        if o == OP_NOT { if truthy() { stk[-1] = FALSE_V; } else { stk[-1] = TRUE_V; } return; }
-        if o == OP_NEG {
-            y = x;
+        OP_NOT => {
+            x = stk[-1];
+            if truthy() { stk[-1] = FALSE_V; } else { stk[-1] = TRUE_V; }
+        }
+        OP_NEG => {
+            y = stk[-1];
             vi.i = 0;
             x = vi;
             numbers::arith(K_MINUS);
             stk[-1] = x;
-            return;
         }
-        if x.t == T_TABLE { vi.i = tables::length(x.i); } else if x.t == T_STR { vi.i = x.s.len(); } else { error_here(f"attempt to get length of a {text::type_name(x.t)} value{name_hint(cur.k)}"); }
-        stk[-1] = vi;
-        return;
-    }
-    if o == OP_FORPREP { for_begin(); return; }
-    if o == OP_TFORPREP {
-        lp.f = 2;
-        lp.z = stk[-1];
-        stk.pop();
-        lp.y = stk[-1];
-        stk.pop();
-        lp.x = stk[-1];
-        stk.pop();
-        lps.push(lp);
-        pc = cur.b;
-        return;
-    }
-    if o == OP_TFORCALL {
-        stk.push(lps[-1].x);
-        stk.push(lps[-1].y);
-        stk.push(lps[-1].z);
-        call(2, cur.a);
-        return;
-    }
-    if o == OP_TFORTEST {
-        let n = cur.a;
-        x = stk[0 - n];
-        if x.t != T_NIL {
-            lps[-1].z = x;
+        OP_LEN => {
+            x = stk[-1];
+            if x.t == T_TABLE { vi.i = tables::length(x.i); } else if x.t == T_STR { vi.i = x.s.len(); } else { error_here(f"attempt to get length of a {text::type_name(x.t)} value{name_hint(cur.k)}"); }
+            stk[-1] = vi;
+        }
+        OP_FORPREP => for_begin(),
+        OP_TFORPREP => {
+            lp.f = 2;
+            lp.z = stk[-1];
+            stk.pop();
+            lp.y = stk[-1];
+            stk.pop();
+            lp.x = stk[-1];
+            stk.pop();
+            lps.push(lp);
             pc = cur.b;
-            return;
         }
-        for _i in 0..n { stk.pop(); }
-        return;
+        OP_TFORCALL => {
+            stk.push(lps[-1].x);
+            stk.push(lps[-1].y);
+            stk.push(lps[-1].z);
+            call(2, cur.a);
+        }
+        OP_TFORTEST => {
+            let count = cur.a;
+            x = stk[0 - count];
+            if x.t != T_NIL {
+                lps[-1].z = x;
+                pc = cur.b;
+            } else {
+                for _i in 0..count { stk.pop(); }
+            }
+        }
+        OP_POPLOOP => { lps.pop(); }
+        OP_POP => { for _i in 0..cur.a { stk.pop(); } }
+        OP_STASH => { for _i in 0..cur.a { stash.push(stk[-1]); stk.pop(); } }
+        OP_UNSTASH => { stk.push(stash[0]); stash.remove(0); }        // the last value was moved first
+        _ => error_here("bad instruction"),
     }
-    if o == OP_POPLOOP { lps.pop(); return; }
-    if o == OP_POP { for _i in 0..cur.a { stk.pop(); } return; }
-    if o == OP_STASH {
-        for _i in 0..cur.a { stash.push(stk[-1]); stk.pop(); }
-        return;
-    }
-    // OP_UNSTASH: the last value was moved first
-    stk.push(stash[0]);
-    stash.remove(0);
 }
 
 // --- tables -------------------------------------------------------------------------------------
