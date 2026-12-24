@@ -710,12 +710,13 @@ fn fixed(decimals: int) -> str {
 /// Run a command as the player who opened the editor, where they stand, or as the server when
 /// there is none. Gives whether it worked and its result.
 fn mc_command() {
-    let mut command = str_arg(0);
+    let mut line = str_arg(0);
     if running == 0 { return; }
-    if text::slice(command, 0, 1) == "/" { command = text::slice(command, 1, command.len()); }
-    if exists(@a[tag=lua.runner]) { command = "execute as @a[tag=lua.runner,limit=1] at @s run " + command; }
-    if has_quotes { command = text::escaped(command, 0); }
-    let r = run_command(command);
+    if text::slice(line, 0, 1) == "/" { line = text::slice(line, 1, line.len()); }
+    if exists(@a[tag=lua.runner]) { line = "execute as @a[tag=lua.runner,limit=1] at @s run " + line; }
+    if has_quotes { line = text::escaped(line, 0); }
+    let mut r: Result<int, ()> = Err(());
+    if let Ok(cmd) = command::parse(line) { r = run_command(cmd); }
     give_bool(r.is_ok());
     if let Ok(n) = r { give_int(n); } else { give(NIL); }
 }
